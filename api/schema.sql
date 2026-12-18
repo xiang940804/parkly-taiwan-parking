@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS app_users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Passwords and canonical email identities remain inside managed Auth.
+-- Parkly only keeps the provider subject and display label needed for ownership.
+UPDATE app_users SET email='' WHERE email<>'';
 
 CREATE TABLE IF NOT EXISTS user_favorites (
     user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
@@ -78,10 +81,23 @@ CREATE TABLE IF NOT EXISTS saved_places (
     label TEXT NOT NULL,
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,
-    radius_km DOUBLE PRECISION NOT NULL DEFAULT 3,
+    radius_km DOUBLE PRECISION NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS saved_places_user_idx ON saved_places (user_id, created_at DESC);
+ALTER TABLE saved_places ALTER COLUMN radius_km SET DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS search_history (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    latitude DOUBLE PRECISION NOT NULL,
+    longitude DOUBLE PRECISION NOT NULL,
+    radius_km DOUBLE PRECISION NOT NULL DEFAULT 1,
+    result_count INTEGER NOT NULL DEFAULT 0,
+    searched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS search_history_user_time_idx ON search_history (user_id, searched_at DESC);
 
 CREATE TABLE IF NOT EXISTS availability_alerts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -90,7 +90,7 @@
   let activeSuggestionIndex = -1;
   let visibleSuggestions = [];
   let accountSession = null;
-  let accountData = { favorites: [], savedPlaces: [], alerts: [] };
+  let accountData = { favorites: [], savedPlaces: [], alerts: [], searchHistory: [] };
   const favoriteIds = new Set();
   const parkingResponseCache = new Map();
   const citySnapshotCache = new Map();
@@ -278,7 +278,12 @@
   }
 
   function selectedRadiusKm() {
-    return Math.max(0.2, Number($('#radius-select').val()) || 3);
+    return Math.max(0.3, Math.min(2, Number($('#radius-select').val()) || 1));
+  }
+
+  function radiusLabel(value) {
+    const radius = Number(value) || 1;
+    return radius < 1 ? `${Math.round(radius * 1000)} 公尺` : `${radius} 公里`;
   }
 
   function updateRadiusCircle({ fit = false } = {}) {
@@ -461,14 +466,32 @@
       distance: distanceKm(currentCenter.lat, currentCenter.lng, item.lat, item.lng)
     }));
     applyFilters();
+    if (reason !== 'map') recordSearchHistory(reason);
+  }
+
+  function recommendationScore(item) {
+    const radius = selectedRadiusKm();
+    const distanceScore = Math.max(0, 1 - (Number(item.distance) || radius) / radius) * 38;
+    const available = Number(item.available);
+    const total = Number(item.total);
+    const availabilityRatio = Number.isFinite(available) && total > 0
+      ? Math.max(0, Math.min(1, available / total))
+      : (Number.isFinite(available) && available > 0 ? Math.min(1, available / 20) : 0.15);
+    const availabilityScore = availabilityRatio * 47;
+    const price = Number(item.price);
+    const priceScore = Number.isFinite(price) ? Math.max(0, 12 - Math.min(price, 120) / 10) : 3;
+    const freshness = item.updatedAt && Date.now() - new Date(item.updatedAt).getTime() < 60 * 60 * 1000 ? 3 : 0;
+    return Math.round(distanceScore + availabilityScore + priceScore + freshness);
   }
 
   function applyFilters() {
     const radius = Number($('#radius-select').val());
     const onlyAvailable = $('#available-only').is(':checked');
     const sort = $('#sort-select').val();
-    let result = currentData.filter((item) => (currentType === 'all' || item.type === currentType) && item.distance <= radius && (!onlyAvailable || Number(item.available) > 0));
+    let result = currentData.filter((item) => (currentType === 'all' || item.type === currentType) && item.distance <= radius && (!onlyAvailable || Number(item.available) > 0))
+      .map((item) => ({ ...item, recommendationScore: recommendationScore(item) }));
     result.sort((a, b) => {
+      if (sort === 'smart') return b.recommendationScore - a.recommendationScore || a.distance - b.distance;
       if (sort === 'available') return (b.available ?? -1) - (a.available ?? -1);
       if (sort === 'price') return (a.price ?? 9999) - (b.price ?? 9999);
       return a.distance - b.distance;
@@ -499,12 +522,13 @@
   }
 
   function renderList(data) {
-    const cards = data.map((item) => {
+    const cards = data.map((item, index) => {
       const state = availabilityState(item);
       const addressMarkup = hasDetailedAddress(item.address) ? `<p class="parking-address">${escapeHtml(item.address)}</p>` : '';
+      const smartBadge = $('#sort-select').val() === 'smart' && index < 3 ? `<span class="smart-badge">智慧推薦 ${item.recommendationScore}</span>` : '';
       return `<article class="parking-card${selectedId === item.id ? ' is-selected' : ''}" data-id="${escapeHtml(item.id)}" tabindex="0" aria-label="${escapeHtml(item.name)}，${escapeHtml(state.number)}">
         <div class="parking-top">
-          <div><span class="parking-kind ${item.type === 'curb' ? 'curb' : ''}">${item.type === 'curb' ? '路邊停車' : '停車場'}</span><h3>${escapeHtml(item.name)}</h3>${addressMarkup}</div>
+          <div><span class="parking-kind ${item.type === 'curb' ? 'curb' : ''}">${item.type === 'curb' ? '路邊停車' : '停車場'}</span>${smartBadge}<h3>${escapeHtml(item.name)}</h3>${addressMarkup}</div>
           <div class="availability ${state.cls}"><b>${escapeHtml(state.number)}</b><span>${escapeHtml(state.text)}</span></div>
         </div>
         <div class="parking-meta">
@@ -537,6 +561,7 @@
         <div><strong>${escapeHtml(formatDistance(item.distance))}</strong><span>距離</span></div>
       </div>
       <section class="map-popup__fare"><span>收費方式</span><p>${escapeHtml(item.fare || '依現場公告')}</p></section>
+      <section class="map-popup__insights"><button type="button" data-insights-id="${escapeHtml(item.id)}">查看空位趨勢</button><div class="insights-content" aria-live="polite"></div></section>
       <div class="map-popup__foot"><span>${escapeHtml(item.open || '營業時間依現場公告')}</span><div><button class="map-popup-save${favoriteIds.has(String(item.id)) ? ' is-active' : ''}" type="button" data-favorite-id="${escapeHtml(item.id)}">${favoriteIds.has(String(item.id)) ? '已收藏' : '收藏'}</button><button class="map-popup-nav" type="button" data-nav-id="${escapeHtml(item.id)}">開始導航</button></div></div>
     </article>`;
   }
@@ -649,6 +674,59 @@
     return window.ParklyAuth.api(path, options);
   }
 
+  async function recordSearchHistory(reason) {
+    if (!accountSession?.user || !['manual', 'location', 'radius', 'initial'].includes(reason)) return;
+    try {
+      const entry = await parklyApi('/api/search-history', {
+        method: 'POST',
+        body: JSON.stringify({
+          label: currentCenter.label,
+          lat: currentCenter.lat,
+          lng: currentCenter.lng,
+          radius: selectedRadiusKm(),
+          resultCount: filteredData.length
+        })
+      });
+      accountData.searchHistory = [entry, ...accountData.searchHistory.filter((item) => item.id !== entry.id)].slice(0, 8);
+      renderAccountData();
+    } catch (error) {
+      console.warn('搜尋紀錄暫時無法同步。', error);
+    }
+  }
+
+  async function loadParkingInsights(button, placeId) {
+    const $button = $(button);
+    const $content = $button.siblings('.insights-content');
+    $button.prop('disabled', true).text('分析中…');
+    try {
+      const response = await fetch(`/api/parking/insights?id=${encodeURIComponent(placeId)}`, { headers: { Accept: 'application/json' } });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || `API ${response.status}`);
+      const insight = payload.data || payload;
+      const confidence = { high: '高', medium: '中', low: '初步' }[insight.confidence] || '初步';
+      const range = insight.sampleCount > 0
+        ? `<div class="insights-metrics"><span><b>${escapeHtml(insight.averageAvailable ?? '—')}</b>平均空位</span><span><b>${escapeHtml(insight.maximumAvailable ?? '—')}</b>近期待高</span><span><b>${escapeHtml(insight.sampleCount)}</b>筆樣本</span></div>`
+        : '<p class="insights-note">歷史樣本仍在累積中，目前先依即時車位判斷。</p>';
+      $content.html(`${range}<p class="insights-advice is-${escapeHtml(insight.level)}">${escapeHtml(insight.recommendation)}</p><small>${confidence}信心度 · 近 7 日資料</small>`);
+      $button.remove();
+    } catch (error) {
+      $content.html(`<p class="insights-note">${escapeHtml(error.message)}</p>`);
+      $button.prop('disabled', false).text('重新載入趨勢');
+    }
+  }
+
+  function setRadiusSelection(value) {
+    const allowed = ['0.3', '0.5', '1', '2'];
+    const normalized = allowed.includes(String(Number(value))) ? String(Number(value)) : '1';
+    const $select = $('#radius-select').val(normalized);
+    const label = $select.find('option:selected').text();
+    $select.next('.custom-select__trigger').find('span:first').text(label);
+    $(`#radius-select-menu .custom-select__option`).each(function () {
+      const selected = String($(this).data('value')) === normalized;
+      $(this).toggleClass('is-selected', selected).attr('aria-selected', String(selected));
+    });
+  }
+
   function setAccountDialog(open) {
     $('#account-dialog').prop('hidden', !open).toggleClass('is-open', open);
     $('body').toggleClass('account-dialog-open', open);
@@ -682,19 +760,20 @@
       return `<article class="account-item"><button class="account-item__main" type="button" data-open-favorite="${escapeHtml(id)}"><b>${escapeHtml(item.name || '收藏的停車資訊')}</b><span>${escapeHtml(item.address || item.fare || '點一下在地圖查看')}</span></button><button class="account-item__remove" type="button" data-remove-favorite="${escapeHtml(id)}" aria-label="取消收藏">×</button></article>`;
     }).join('') : '<p class="account-empty">尚未收藏停車資訊。</p>');
 
-    $('#saved-place-items').html(accountData.savedPlaces.length ? accountData.savedPlaces.map((item) => `<article class="account-item"><button class="account-item__main" type="button" data-open-saved-place="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(`${Number(item.radius_km || 3)} 公里範圍`)}</span></button><button class="account-item__remove" type="button" data-remove-saved-place="${escapeHtml(item.id)}" aria-label="刪除常用地點">×</button></article>`).join('') : '<p class="account-empty">尚未儲存常用地點。</p>');
+    $('#saved-place-items').html(accountData.savedPlaces.length ? accountData.savedPlaces.map((item) => `<article class="account-item"><button class="account-item__main" type="button" data-open-saved-place="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(`${radiusLabel(item.radius_km)}範圍`)}</span></button><button class="account-item__remove" type="button" data-remove-saved-place="${escapeHtml(item.id)}" aria-label="刪除常用地點">×</button></article>`).join('') : '<p class="account-empty">尚未儲存常用地點。</p>');
 
     $('#alert-items').html(accountData.alerts.length ? accountData.alerts.map((item) => `<article class="account-item"><div class="account-item__main"><b>${escapeHtml(item.place_name || '停車資訊')}</b><span>剩餘至少 ${escapeHtml(item.min_available)} 格時提醒${item.available != null ? ` · 現在 ${escapeHtml(item.available)} 格` : ''}</span></div><button class="account-item__remove" type="button" data-remove-alert="${escapeHtml(item.id)}" aria-label="刪除空位提醒">×</button></article>`).join('') : '<p class="account-empty">可從停車卡片建立空位提醒。</p>');
+    $('#search-history-items').html(accountData.searchHistory.length ? accountData.searchHistory.map((item) => `<article class="account-item"><button class="account-item__main" type="button" data-open-search-history="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(`${radiusLabel(item.radius_km)} · ${item.result_count} 筆結果`)}</span></button></article>`).join('') : '<p class="account-empty">尚無搜尋紀錄。</p>');
     if (filteredData.length) { renderList(filteredData); renderMarkers(filteredData); }
   }
 
   async function refreshAccountData({ quiet = false } = {}) {
     if (!accountSession) return;
     try {
-      const [favorites, savedPlaces, alerts] = await Promise.all([
-        parklyApi('/api/favorites'), parklyApi('/api/saved-places'), parklyApi('/api/alerts')
+      const [favorites, savedPlaces, alerts, searchHistory] = await Promise.all([
+        parklyApi('/api/favorites'), parklyApi('/api/saved-places'), parklyApi('/api/alerts'), parklyApi('/api/search-history')
       ]);
-      accountData = { favorites, savedPlaces, alerts };
+      accountData = { favorites, savedPlaces, alerts, searchHistory };
       renderAccountData();
       if (!quiet) showToast('個人停車資料已更新');
     } catch (error) {
@@ -713,7 +792,7 @@
       $('#account-user-email').text(user.email || '');
       await refreshAccountData({ quiet: true });
     } else {
-      accountData = { favorites: [], savedPlaces: [], alerts: [] };
+      accountData = { favorites: [], savedPlaces: [], alerts: [], searchHistory: [] };
       favoriteIds.clear();
       renderAccountData();
     }
@@ -760,6 +839,25 @@
     $(document).on('click', '[data-account-close]', () => setAccountDialog(false));
     $(document).on('keydown', (event) => { if (event.key === 'Escape' && $('#account-dialog').hasClass('is-open')) setAccountDialog(false); });
     $('[data-auth-view]').on('click', function () { setAuthView($(this).data('auth-view')); });
+    $('[data-social-auth]').each(function () {
+      const provider = $(this).data('social-auth');
+      $(this).prop('disabled', !window.ParklyAuth?.providers?.[provider]);
+    }).on('click', async function () {
+      const provider = $(this).data('social-auth');
+      const label = provider === 'guest' ? '訪客模式' : 'Google';
+      const $button = $(this).prop('disabled', true);
+      $('#auth-status').text(`正在開啟 ${label} 登入…`);
+      try {
+        await (provider === 'guest' ? window.ParklyAuth.signInAsGuest() : window.ParklyAuth.signInWithGoogle());
+        await updateAccountState();
+        $('#auth-status').text('登入成功');
+        showToast(`已使用 ${label} 登入`);
+      } catch (error) {
+        $('#auth-status').text(error.message);
+      } finally {
+        $button.prop('disabled', !window.ParklyAuth?.providers?.[provider]);
+      }
+    });
 
     $('#signin-form').on('submit', async function (event) {
       event.preventDefault();
@@ -792,6 +890,14 @@
       catch (error) { showToast(error.message, 'error'); }
     });
     $('#refresh-account-data').on('click', () => refreshAccountData());
+    $('#clear-search-history').on('click', async () => {
+      try {
+        await parklyApi('/api/search-history', { method: 'DELETE' });
+        accountData.searchHistory = [];
+        renderAccountData();
+        showToast('已清除搜尋紀錄');
+      } catch (error) { showToast(error.message, 'error'); }
+    });
     $('#save-current-place').on('click', async () => {
       try {
         await parklyApi('/api/saved-places', { method: 'POST', body: JSON.stringify({ label: currentCenter.label, lat: currentCenter.lat, lng: currentCenter.lng, radius: selectedRadiusKm() }) });
@@ -812,9 +918,14 @@
     $(document).on('click', '[data-remove-favorite]', async function () { await parklyApi(`/api/favorites?id=${encodeURIComponent($(this).data('remove-favorite'))}`, { method: 'DELETE' }); await refreshAccountData({ quiet: true }); });
     $(document).on('click', '[data-remove-saved-place]', async function () { await parklyApi(`/api/saved-places?id=${encodeURIComponent($(this).data('remove-saved-place'))}`, { method: 'DELETE' }); await refreshAccountData({ quiet: true }); });
     $(document).on('click', '[data-remove-alert]', async function () { await parklyApi(`/api/alerts?id=${encodeURIComponent($(this).data('remove-alert'))}`, { method: 'DELETE' }); await refreshAccountData({ quiet: true }); });
+    $(document).on('click', '[data-insights-id]', function (event) { event.stopPropagation(); loadParkingInsights(this, $(this).data('insights-id')); });
     $(document).on('click', '[data-open-saved-place]', function () {
       const item = accountData.savedPlaces.find((entry) => String(entry.id) === String($(this).data('open-saved-place')));
-      if (!item) return; setAccountDialog(false); showPage('search'); setCenter(item.latitude, item.longitude, item.label, 15);
+      if (!item) return; setRadiusSelection(item.radius_km); setAccountDialog(false); showPage('search'); setCenter(item.latitude, item.longitude, item.label, 15);
+    });
+    $(document).on('click', '[data-open-search-history]', function () {
+      const item = accountData.searchHistory.find((entry) => String(entry.id) === String($(this).data('open-search-history')));
+      if (!item) return; setRadiusSelection(item.radius_km); setAccountDialog(false); showPage('search'); setCenter(item.latitude, item.longitude, item.label, 15);
     });
     $(document).on('click', '[data-open-favorite]', function () {
       const row = accountData.favorites.find((entry) => String(entry.place_id) === String($(this).data('open-favorite')));

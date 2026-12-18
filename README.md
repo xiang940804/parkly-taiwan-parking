@@ -2,6 +2,8 @@
 
 Parkly 是一個支援桌機、平板與手機的 RWD 停車資訊網站。前端以 Vite 啟動，後端透過 Python 串接 TDX、地方政府公開資料與 Neon Lakebase Postgres，提供附近停車場、路邊停車、剩餘車位、費率、距離、地圖查詢與個人化功能。
 
+安全架構、JWT 驗證、密碼雜湊與資料保存原則請參考 [SECURITY.md](SECURITY.md)。
+
 ## 主要功能
 
 - 顯示全台 TDX 停車場與路邊停車資料
@@ -10,15 +12,17 @@ Parkly 是一個支援桌機、平板與手機的 RWD 停車資訊網站。前�
 - 搜尋框會即時建議常用地標、縣市與目前載入的停車場名稱
 - 移動地圖後自動辨識縣市並更新目前區域的停車資訊
 - 跨縣市查詢使用 TDX 資料快取，減少重複等待
-- 依 1、3、5、10 公里範圍同步篩選地圖與左側清單
+- 依 300 公尺、500 公尺、1 公里、2 公里範圍同步篩選地圖與左側清單
 - 停車場以 `P` 標記，路邊車格以不同狀態的圓點標記
 - 縮小地圖時將鄰近標記合併為區域數量
 - 顯示剩餘車格、總車格、距離、費率與導航入口
 - 固定導覽列、手機版漢堡選單與完整 RWD 版面
 - Neon PostGIS 依地圖中心與公里數執行空間索引查詢
 - Neon Managed Auth 電子郵件註冊、登入、session 還原與登出
+- Firebase Authentication Google 社群登入與免密碼訪客模式
 - 跨裝置收藏停車資訊、儲存常用地點與建立空位提醒
 - 資料錯誤回報、同步執行紀錄與每 30 分鐘車位歷史抽樣
+- 智慧推薦排序、近 7 日空位趨勢摘要與會員最近搜尋
 
 ## 使用技術
 
@@ -35,7 +39,7 @@ Parkly 是一個支援桌機、平板與手機的 RWD 停車資訊網站。前�
 
 開始前請先安裝：
 
-- [Node.js](https://nodejs.org/) 20 以上版本（包含 npm）
+- [Node.js](https://nodejs.org/) 22 LTS（包含 npm；目前不建議使用 Node 24 執行 Firebase CLI 登入）
 - [Python](https://www.python.org/) 3.10 以上版本（只有開發本機 API 時需要）
 - 可連線至 TDX 與地圖服務的網路環境
 
@@ -144,6 +148,8 @@ npx neonctl env pull --file .env.local
 ```
 
 `.env.local`、`.env.neon` 與 `.neon` 都已由 Git 忽略。請勿提交 `DATABASE_URL`；應用程式使用 hostname 含 `-pooler` 的 pooled URL，schema 與批次匯入使用 `DATABASE_URL_UNPOOLED`。
+
+Firebase Google／訪客登入設定請先複製 `firebase.auth.example.json` 為 `.firebase-auth.local.json`，填入自己的 Firebase 支援信箱與網域，再執行 `npm run deploy:auth`。本機檔已由 Git 忽略，避免公開 repository 暴露私人支援信箱。
 
 第一次建立資料庫後，匯入全台 Firebase 快照並執行 PostGIS smoke test：
 
@@ -262,7 +268,7 @@ GET http://127.0.0.1:8000/api/health
 查詢指定中心點附近停車資料：
 
 ```text
-GET http://127.0.0.1:8000/api/parking?lat=22.6273&lon=120.3014&radius=3&type=all
+GET http://127.0.0.1:8000/api/parking?lat=22.6273&lon=120.3014&radius=1&type=all
 ```
 
 常用參數：
@@ -276,7 +282,7 @@ GET http://127.0.0.1:8000/api/parking?lat=22.6273&lon=120.3014&radius=3&type=all
 
 - `public/data/parking/` 包含 22 縣市的 TDX 停車快照，Vite 建置時會複製到 Firebase Hosting。
 - 使用者移動到不同縣市時，前端先載入 Firebase 快取並立即呈現，再於背景補充 Cloud Run 即時資料。
-- 即時查詢會將座標合併為約 10 公里網格，瀏覽器快取 5 分鐘；Cloud Run 回應也可由 Firebase CDN 共用 5 分鐘。
+- 即時查詢以約 100 公尺網格建立瀏覽器快取 5 分鐘；Cloud Run 回應也可由 Firebase CDN 共用 5 分鐘。
 - 靜態點位不必因每次拖曳地圖重新呼叫 Cloud Run；即時剩餘車位仍可能因資料來源或快取時間而短暫延遲。
 - 正式專案的 Cloud Run 最大執行個體為 1、最小為 0，並設定每月 NT$30 的 Cloud Run Spend cap（約低於 US$1）。
 - 另有涵蓋整個 Parkly 專案的每月 NT$30 警示預算，會在 50%、80% 與 100% 寄送通知。

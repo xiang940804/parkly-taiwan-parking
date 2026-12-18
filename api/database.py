@@ -164,8 +164,7 @@ class Database:
     def nearby_parking(self, lat: float, lon: float, radius_km: float, parking_type: str, limit: int = 750) -> list[dict]:
         if not self.available:
             return []
-        where_type = "" if parking_type == "all" else "AND p.parking_type = %(parking_type)s"
-        sql = f"""
+        sql = """
             SELECT p.id, p.name, p.parking_type AS type, p.address,
                    p.latitude AS lat, p.longitude AS lng,
                    s.available_spaces AS available,
@@ -183,7 +182,7 @@ class Database:
                      ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
                      %(radius_m)s
                    )
-                   {where_type}
+                   AND (%(parking_type)s = 'all' OR p.parking_type = %(parking_type)s)
              ORDER BY p.location <-> ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography
              LIMIT %(limit)s
         """
@@ -240,13 +239,13 @@ class Database:
         with self.pool.connection() as connection:
             row = connection.execute(
                 """INSERT INTO app_users (auth_subject, display_name, email)
-                   VALUES (%s, %s, %s)
+                   VALUES (%s, %s, '')
                    ON CONFLICT (auth_subject) DO UPDATE SET
                      display_name=EXCLUDED.display_name,
-                     email=EXCLUDED.email,
+                     email='',
                      updated_at=now()
                    RETURNING id, auth_subject, display_name, email, created_at""",
-                (auth_subject, (display_name or "我的 Parkly")[:80], (email or "")[:254]),
+                (auth_subject, (display_name or "我的 Parkly")[:80]),
             ).fetchone()
         return _serialize(row)
 
@@ -290,7 +289,7 @@ class Database:
         lat, lon = _number(payload.get("lat")), _number(payload.get("lng"))
         if lat is None or lon is None:
             raise ValueError("常用地點缺少座標")
-        radius = min(25, max(0.2, _number(payload.get("radius")) or 3))
+        radius = min(2, max(0.3, _number(payload.get("radius")) or 1))
         with self.pool.connection() as connection:
             row = connection.execute(
                 "INSERT INTO saved_places (user_id,label,latitude,longitude,radius_km) VALUES (%s,%s,%s,%s,%s) RETURNING id,label,latitude,longitude,radius_km,created_at",
@@ -300,6 +299,125 @@ class Database:
 
     def remove_saved_place(self, user_id: str, item_id: str) -> bool:
         return self._delete_owned("saved_places", user_id, item_id)
+
+    def list_search_history(self, user_id: str) -> list[dict]:
+        return self._list(
+            """SELECT id,label,latitude,longitude,radius_km,result_count,searched_at
+               FROM search_history WHERE user_id=%s
+               ORDER BY searched_at DESC LIMIT 8""",
+            (user_id,),
+        )
+
+    def add_search_history(self, user_id: str, payload: dict) -> dict:
+        self._require()
+        label = str(payload.get("label") or "地圖目前區域").strip()[:100]
+        lat, lon = _number(payload.get("lat")), _number(payload.get("lng"))
+        if lat is None or lon is None:
+            raise ValueError("搜尋紀錄缺少座標")
+        radius = min(2, max(0.3, _number(payload.get("radius")) or 1))
+        result_count = max(0, min(100000, _integer(payload.get("resultCount")) or 0))
+        with self.pool.connection() as connection:
+            with connection.transaction():
+                connection.execute(
+                    """DELETE FROM search_history
+                       WHERE user_id=%s AND searched_at < now() - interval '30 days'""",
+                    (user_id,),
+                )
+                recent = connection.execute(
+                    """SELECT id FROM search_history
+                       WHERE user_id=%s AND abs(latitude-%s) < 0.0005
+                         AND abs(longitude-%s) < 0.0005 AND radius_km=%s
+                       ORDER BY searched_at DESC LIMIT 1""",
+                    (user_id, lat, lon, radius),
+                ).fetchone()
+                if recent:
+                    row = connection.execute(
+                        """UPDATE search_history SET label=%s,result_count=%s,searched_at=now()
+                           WHERE id=%s RETURNING id,label,latitude,longitude,radius_km,result_count,searched_at""",
+                        (label, result_count, recent["id"]),
+                    ).fetchone()
+                else:
+                    row = connection.execute(
+                        """INSERT INTO search_history
+                           (user_id,label,latitude,longitude,radius_km,result_count)
+                           VALUES (%s,%s,%s,%s,%s,%s)
+                           RETURNING id,label,latitude,longitude,radius_km,result_count,searched_at""",
+                        (user_id, label, lat, lon, radius, result_count),
+                    ).fetchone()
+                connection.execute(
+                    """DELETE FROM search_history WHERE user_id=%s AND id NOT IN
+                       (SELECT id FROM search_history WHERE user_id=%s ORDER BY searched_at DESC LIMIT 20)""",
+                    (user_id, user_id),
+                )
+        return _serialize(row)
+
+    def clear_search_history(self, user_id: str) -> int:
+        self._require()
+        with self.pool.connection() as connection:
+            result = connection.execute("DELETE FROM search_history WHERE user_id=%s", (user_id,))
+        return result.rowcount
+
+    def parking_insights(self, place_id: str) -> dict | None:
+        self._require()
+        with self.pool.connection() as connection:
+            place = connection.execute(
+                """SELECT p.id,p.name,p.parking_type,p.total_spaces,
+                          s.available_spaces,s.total_spaces AS status_total,s.collected_at
+                   FROM parking_places p LEFT JOIN parking_status s ON s.place_id=p.id
+                   WHERE p.id=%s""",
+                (place_id,),
+            ).fetchone()
+            if not place:
+                return None
+            summary = connection.execute(
+                """SELECT count(*)::int AS sample_count,
+                          round(avg(available_spaces)::numeric,1) AS average_available,
+                          min(available_spaces) AS minimum_available,
+                          max(available_spaces) AS maximum_available,
+                          max(collected_at) AS last_sample_at
+                   FROM parking_status_history
+                   WHERE place_id=%s AND available_spaces IS NOT NULL
+                     AND collected_at >= now() - interval '7 days'""",
+                (place_id,),
+            ).fetchone()
+            hourly = connection.execute(
+                """SELECT extract(hour FROM collected_at)::int AS hour,
+                          round(avg(available_spaces)::numeric,1) AS average_available,
+                          count(*)::int AS samples
+                   FROM parking_status_history
+                   WHERE place_id=%s AND available_spaces IS NOT NULL
+                     AND collected_at >= now() - interval '30 days'
+                   GROUP BY 1 ORDER BY 1""",
+                (place_id,),
+            ).fetchall()
+        current = place.get("available_spaces")
+        total = place.get("status_total") or place.get("total_spaces")
+        ratio = (float(current) / float(total)) if current is not None and total else None
+        sample_count = summary.get("sample_count") or 0
+        if ratio is None:
+            recommendation = "資料來源尚未提供即時空位，建議抵達前確認現場資訊。"
+            level = "unknown"
+        elif ratio >= 0.35:
+            recommendation = "目前空位相對充足，是較適合前往的時段。"
+            level = "good"
+        elif ratio > 0:
+            recommendation = "目前空位偏少，建議準備附近備選停車位置。"
+            level = "limited"
+        else:
+            recommendation = "目前顯示已滿，建議改選其他停車位置。"
+            level = "full"
+        return {
+            "placeId": place_id,
+            "sampleCount": sample_count,
+            "averageAvailable": summary.get("average_available"),
+            "minimumAvailable": summary.get("minimum_available"),
+            "maximumAvailable": summary.get("maximum_available"),
+            "lastSampleAt": summary["last_sample_at"].isoformat() if summary.get("last_sample_at") else None,
+            "hourly": [_serialize(row) for row in hourly],
+            "level": level,
+            "recommendation": recommendation,
+            "confidence": "high" if sample_count >= 48 else ("medium" if sample_count >= 12 else "low"),
+        }
 
     def list_alerts(self, user_id: str) -> list[dict]:
         return self._list("""
@@ -359,10 +477,14 @@ class Database:
 
     def _delete_owned(self, table: str, user_id: str, item_id: str) -> bool:
         self._require()
-        if table not in {"saved_places", "availability_alerts"}:
+        statements = {
+            "saved_places": "DELETE FROM saved_places WHERE user_id=%s AND id=%s",
+            "availability_alerts": "DELETE FROM availability_alerts WHERE user_id=%s AND id=%s",
+        }
+        if table not in statements:
             raise ValueError("不支援的資料表")
         with self.pool.connection() as connection:
-            result = connection.execute(f"DELETE FROM {table} WHERE user_id=%s AND id=%s", (user_id, item_id))
+            result = connection.execute(statements[table], (user_id, item_id))
         return result.rowcount > 0
 
     def _require(self) -> None:

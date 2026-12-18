@@ -10,11 +10,13 @@
     "cache:sanitize": "python scripts/sanitize_parking_cache.py",
     "db:import": "python scripts/import_neon_cache.py",
     "db:verify": "python scripts/verify_neon.py",
+    "security:check": "python scripts/security_check.py",
     "neon:plan": "npx neonctl config plan",
     "neon:deploy": "npx neonctl deploy --env .env.neon",
     "build": "vite build",
     "preview": "vite preview",
     "firebase:login": "firebase login",
+    "deploy:auth": "firebase deploy --only auth --config .firebase-auth.local.json",
     "deploy:web": "npm run build && firebase deploy --only hosting"
   },
   "devDependencies": {
@@ -26,6 +28,7 @@
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@neon/auth": "^0.9.0",
     "@neon/config": "^1.16.0",
+    "firebase": "^13.5.1",
     "jquery": "^3.7.1",
     "leaflet": "^1.9.4",
     "maplibre-gl": "^6.19.0"

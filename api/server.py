@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import time
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -29,6 +30,13 @@ try:
 except ImportError:
     jwt = None
     PyJWKClient = None
+
+try:
+    import firebase_admin
+    from firebase_admin import auth as firebase_auth
+except ImportError:
+    firebase_admin = None
+    firebase_auth = None
 
 
 def load_project_env() -> None:
@@ -62,37 +70,115 @@ load_project_env()
 
 
 IS_CLOUD_RUN = bool(os.getenv("K_SERVICE"))
-HOST = os.getenv("PARKLY_API_HOST", "0.0.0.0" if IS_CLOUD_RUN else "127.0.0.1")
+# Cloud Run requires binding all interfaces; local development remains loopback-only.
+HOST = os.getenv("PARKLY_API_HOST", "0.0.0.0" if IS_CLOUD_RUN else "127.0.0.1")  # nosec B104
 PORT = int(os.getenv("PORT", os.getenv("PARKLY_API_PORT", "8000")))
 TDX_BASE = "https://tdx.transportdata.tw/api/basic/v1/Parking"
-TDX_TOKEN_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
+# Public TDX OAuth endpoint, not a credential.
+TDX_TOKEN_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"  # nosec B105
 USER_AGENT = "Parkly-Taiwan-Parking/1.0 (local development)"
+ALLOWED_OUTBOUND_HOSTS = {"tdx.transportdata.tw", "nominatim.openstreetmap.org"}
+
+
+def safe_urlopen(request: Request, *, timeout: int):
+    """Open only the two fixed HTTPS services Parkly integrates with."""
+    parsed = urlparse(request.full_url)
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_OUTBOUND_HOSTS:
+        raise ValueError("不允許的外部服務網址")
+    # Scheme and hostname are allowlisted immediately above.
+    return urlopen(request, timeout=timeout)  # nosec B310
 
 
 class AuthError(RuntimeError):
     pass
 
 
+class RequestTooLarge(ValueError):
+    pass
+
+
+class SlidingWindowRateLimiter:
+    """Small per-instance safety net; managed auth providers also enforce their own quotas."""
+
+    def __init__(self):
+        self._events = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, key: str, limit: int, window_seconds: int = 60) -> bool:
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            events = self._events[key]
+            while events and events[0] < cutoff:
+                events.popleft()
+            if len(events) >= limit:
+                return False
+            events.append(now)
+            if len(self._events) > 5000:
+                for stale_key in list(self._events)[:1000]:
+                    stale = self._events[stale_key]
+                    while stale and stale[0] < cutoff:
+                        stale.popleft()
+                    if not stale:
+                        self._events.pop(stale_key, None)
+            return True
+
+
+RATE_LIMITER = SlidingWindowRateLimiter()
+
+
 class NeonAuthVerifier:
-    """Verify Neon Auth bearer JWTs before any user-data operation."""
+    """Verify either Neon Auth or Firebase Authentication bearer tokens."""
 
     def __init__(self):
         self.jwks_url = os.getenv("NEON_AUTH_JWKS_URL", "").strip()
         self.issuer = os.getenv("NEON_AUTH_BASE_URL", "").strip().rstrip("/")
         self.client = PyJWKClient(self.jwks_url, cache_keys=True, lifespan=900) if self.jwks_url and PyJWKClient else None
+        self.firebase_project_id = (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "").strip()
+        self.firebase_app = None
+        if self.firebase_project_id and firebase_admin:
+            try:
+                self.firebase_app = firebase_admin.get_app()
+            except ValueError:
+                self.firebase_app = firebase_admin.initialize_app(options={"projectId": self.firebase_project_id})
 
     @property
     def configured(self):
-        return self.client is not None
+        return self.client is not None or self.firebase_app is not None
+
+    @property
+    def providers(self):
+        providers = []
+        if self.client is not None:
+            providers.append("neon")
+        if self.firebase_app is not None:
+            providers.append("firebase")
+        return providers
 
     def verify(self, token: str) -> dict:
         if not self.configured:
-            raise AuthError("Neon Auth 尚未設定")
+            raise AuthError("登入服務尚未設定")
         if not token:
             raise AuthError("請先登入 Parkly")
+        if len(token) > 8192:
+            raise AuthError("登入憑證格式錯誤")
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False, "verify_aud": False}) if jwt else {}
+        except Exception:
+            unverified = {}
+        firebase_issuer = f"https://securetoken.google.com/{self.firebase_project_id}"
+        if self.firebase_app is not None and unverified.get("iss") == firebase_issuer:
+            try:
+                claims = firebase_auth.verify_id_token(token, app=self.firebase_app)
+                claims["_parkly_provider"] = "firebase"
+                return claims
+            except Exception as error:
+                raise AuthError("Firebase 登入狀態已失效，請重新登入") from error
+        if self.client is None:
+            raise AuthError("此登入方式尚未設定")
         try:
             signing_key = self.client.get_signing_key_from_jwt(token)
-            options = {"verify_aud": False}
+            options = {"verify_aud": False, "require": ["exp", "iat", "sub"]}
             kwargs = {"algorithms": ["EdDSA"], "options": options}
             if self.issuer:
                 kwargs["issuer"] = self.issuer
@@ -101,6 +187,7 @@ class NeonAuthVerifier:
             raise AuthError("登入狀態已失效，請重新登入") from error
         if not claims.get("sub"):
             raise AuthError("登入憑證缺少使用者識別碼")
+        claims["_parkly_provider"] = "neon"
         return claims
 
 
@@ -149,7 +236,8 @@ class TDXClient:
     def __init__(self, client_id: str, client_secret: str):
         self.client_id = client_id
         self.client_secret = client_secret
-        self._token = ""
+        # In-memory OAuth access token cache, not a password.
+        self._token = ""  # nosec B105
         self._token_expires_at = 0.0
         self._token_lock = threading.Lock()
         self._cache: dict[str, tuple[float, object]] = {}
@@ -162,7 +250,7 @@ class TDXClient:
     def _request_json(request: Request, timeout: int = 30):
         for attempt in range(4):
             try:
-                with urlopen(request, timeout=timeout) as response:
+                with safe_urlopen(request, timeout=timeout) as response:
                     return json.loads(response.read().decode("utf-8-sig"))
             except HTTPError as error:
                 body = error.read().decode("utf-8", errors="replace")[:500]
@@ -324,15 +412,15 @@ def resolve_city(lat: float, lon: float, explicit: str = "") -> str:
             f"https://nominatim.openstreetmap.org/reverse?{query}",
             headers={"Accept-Language": "zh-TW", "User-Agent": USER_AGENT},
         )
-        with urlopen(request, timeout=8) as response:
+        with safe_urlopen(request, timeout=8) as response:
             address = json.loads(response.read().decode("utf-8")).get("address", {})
         candidates = [address.get(field, "") for field in ("city", "county", "state", "municipality", "town")]
         for candidate in candidates:
             if candidate in CITY_ALIASES:
                 _location_cache[key] = CITY_ALIASES[candidate]
                 return _location_cache[key]
-    except Exception:
-        pass
+    except (HTTPError, URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
+        print(f"反向地理編碼暫時無法使用：{error.__class__.__name__}")
 
     _location_cache[key] = nearest_city(lat, lon)
     return _location_cache[key]
@@ -620,6 +708,10 @@ class ParklyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            self.send_header("Permissions-Policy", "camera=(), microphone=(), payment=()")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -628,7 +720,12 @@ class ParklyHandler(BaseHTTPRequestHandler):
             return
 
     def read_json(self):
-        length = min(int(self.headers.get("Content-Length", "0") or 0), 1_000_000)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError as error:
+            raise ValueError("Content-Length 格式錯誤") from error
+        if length > 64_000:
+            raise RequestTooLarge("請求內容不可超過 64 KB")
         if not length:
             return {}
         try:
@@ -643,11 +740,23 @@ class ParklyHandler(BaseHTTPRequestHandler):
         authorization = self.headers.get("Authorization", "")
         token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
         claims = self.server.auth_verifier.verify(token)
+        subject = str(claims.get("sub"))
+        if claims.get("_parkly_provider") == "firebase":
+            subject = f"firebase:{subject}"
         return self.server.database.ensure_user(
-            str(claims.get("sub")),
+            subject,
             display_name=str(claims.get("name") or claims.get("email") or "我的 Parkly"),
-            email=str(claims.get("email") or ""),
         )
+
+    def client_rate_key(self) -> str:
+        forwarded = self.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
+        return forwarded or self.client_address[0]
+
+    def rate_limit(self, scope: str, limit: int) -> bool:
+        if RATE_LIMITER.allow(f"{scope}:{self.client_rate_key()}", limit):
+            return True
+        self.send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "請求過於頻繁，請稍候再試"})
+        return False
 
     def do_OPTIONS(self):
         self.send_response(HTTPStatus.NO_CONTENT)
@@ -656,8 +765,10 @@ class ParklyHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if not self.rate_limit("write", 40):
+            return
         parsed = urlparse(self.path)
-        routes = {"/api/favorites", "/api/saved-places", "/api/alerts", "/api/reports"}
+        routes = {"/api/favorites", "/api/saved-places", "/api/alerts", "/api/reports", "/api/search-history"}
         if parsed.path not in routes:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到此 API"})
             return
@@ -670,11 +781,15 @@ class ParklyHandler(BaseHTTPRequestHandler):
                 data = self.server.database.add_saved_place(user["id"], payload)
             elif parsed.path == "/api/alerts":
                 data = self.server.database.add_alert(user["id"], payload)
+            elif parsed.path == "/api/search-history":
+                data = self.server.database.add_search_history(user["id"], payload)
             else:
                 data = self.server.database.add_report(user["id"], payload)
             self.send_json(HTTPStatus.CREATED, {"data": data})
         except AuthError as error:
             self.send_json(HTTPStatus.UNAUTHORIZED, {"error": str(error)})
+        except RequestTooLarge as error:
+            self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(error)})
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except RuntimeError as error:
@@ -683,21 +798,25 @@ class ParklyHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"資料寫入失敗：{error}"})
 
     def do_DELETE(self):
+        if not self.rate_limit("delete", 40):
+            return
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
-        routes = {"/api/favorites", "/api/saved-places", "/api/alerts"}
+        routes = {"/api/favorites", "/api/saved-places", "/api/alerts", "/api/search-history"}
         if parsed.path not in routes:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到此 API"})
             return
         try:
             user = self.current_user()
             item_id = query.get("id", [""])[0]
-            if not item_id:
+            if parsed.path != "/api/search-history" and not item_id:
                 raise ValueError("缺少要刪除的 ID")
             if parsed.path == "/api/favorites":
                 deleted = self.server.database.remove_favorite(user["id"], item_id)
             elif parsed.path == "/api/saved-places":
                 deleted = self.server.database.remove_saved_place(user["id"], item_id)
+            elif parsed.path == "/api/search-history":
+                deleted = self.server.database.clear_search_history(user["id"])
             else:
                 deleted = self.server.database.remove_alert(user["id"], item_id)
             self.send_json(HTTPStatus.OK, {"deleted": deleted})
@@ -709,17 +828,37 @@ class ParklyHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"資料刪除失敗：{error}"})
 
     def do_GET(self):
+        if not self.rate_limit("read", 240):
+            return
         parsed = urlparse(self.path)
         if parsed.path == "/api/health":
             database = self.server.database.health()
             self.send_json(HTTPStatus.OK, {
                 "ok": True, "service": "Parkly API", "tdxConfigured": self.server.tdx_client is not None,
                 "database": database, "authConfigured": self.server.auth_verifier.configured,
+                "authProviders": self.server.auth_verifier.providers,
             })
+            return
+        if parsed.path == "/api/parking/insights":
+            try:
+                place_id = parse_qs(parsed.query).get("id", [""])[0].strip()
+                if not place_id:
+                    raise ValueError("缺少停車資訊 ID")
+                data = self.server.database.parking_insights(place_id)
+                if data is None:
+                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到停車資訊"})
+                    return
+                self.send_json(HTTPStatus.OK, {"data": data}, "public, max-age=300, s-maxage=600")
+            except ValueError as error:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except RuntimeError as error:
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)})
+            except Exception as error:
+                self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"趨勢資料讀取失敗：{error}"})
             return
         user_routes = {
             "/api/me", "/api/favorites", "/api/saved-places",
-            "/api/alerts", "/api/alerts/matches",
+            "/api/alerts", "/api/alerts/matches", "/api/search-history",
         }
         if parsed.path in user_routes:
             try:
@@ -732,6 +871,8 @@ class ParklyHandler(BaseHTTPRequestHandler):
                     data = self.server.database.list_saved_places(user["id"])
                 elif parsed.path == "/api/alerts":
                     data = self.server.database.list_alerts(user["id"])
+                elif parsed.path == "/api/search-history":
+                    data = self.server.database.list_search_history(user["id"])
                 else:
                     data = self.server.database.matching_alerts(user["id"])
                 self.send_json(HTTPStatus.OK, {"data": data})
@@ -750,7 +891,7 @@ class ParklyHandler(BaseHTTPRequestHandler):
         try:
             lat = float(query.get("lat", [""])[0])
             lon = float(query.get("lon", [""])[0])
-            radius = max(0.2, min(25.0, float(query.get("radius", ["3"])[0])))
+            radius = max(0.3, min(2.0, float(query.get("radius", ["1"])[0])))
             parking_type = query.get("type", ["all"])[0]
             if parking_type not in ("all", "offstreet", "curb"):
                 raise ValueError("type 必須是 all、offstreet 或 curb")

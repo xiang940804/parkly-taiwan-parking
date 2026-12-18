@@ -31,6 +31,7 @@ qa-*.png
 
 # Firebase local state
 .firebase/
+.firebase-auth.local.json
 .firebaserc.local
 firebase-debug.log*
 ui-debug.log*

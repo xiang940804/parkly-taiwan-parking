@@ -195,9 +195,9 @@
               <button class="filter-chip" data-filter="type" data-value="curb" type="button">路邊停車</button>
             </div>
             <div class="filter-divider"></div>
-            <div class="select-wrap"><label class="sr-only" for="radius-select">查詢半徑</label><select id="radius-select"><option value="1">1 公里內</option><option value="3" selected>3 公里內</option><option value="5">5 公里內</option><option value="10">10 公里內</option></select></div>
+            <div class="select-wrap"><label class="sr-only" for="radius-select">查詢半徑</label><select id="radius-select"><option value="0.3">300 公尺內</option><option value="0.5">500 公尺內</option><option value="1" selected>1 公里內</option><option value="2">2 公里內</option></select></div>
             <label class="toggle-label"><input id="available-only" type="checkbox"><span class="toggle"></span>只看有空位</label>
-            <div class="select-wrap sort-select"><label class="sr-only" for="sort-select">排序方式</label><select id="sort-select"><option value="distance">距離最近</option><option value="available">空位最多</option><option value="price">費率最低</option></select></div>
+            <div class="select-wrap sort-select"><label class="sr-only" for="sort-select">排序方式</label><select id="sort-select"><option value="smart">智慧推薦</option><option value="distance">距離最近</option><option value="available">空位最多</option><option value="price">費率最低</option></select></div>
           </div>
         </div>
       </div>
@@ -257,15 +257,20 @@
           <button class="is-active" type="button" data-auth-view="signin" role="tab">登入</button>
           <button type="button" data-auth-view="signup" role="tab">建立帳號</button>
         </div>
+        <div class="social-auth" aria-label="使用其他帳號登入">
+          <button class="social-auth__button is-google" type="button" data-social-auth="google"><span aria-hidden="true">G</span>使用 Google 繼續</button>
+          <button class="social-auth__button is-guest" type="button" data-social-auth="guest"><span aria-hidden="true">P</span>以訪客身分繼續</button>
+        </div>
+        <div class="auth-divider"><span>或使用電子郵件</span></div>
         <form class="account-form" id="signin-form">
           <label>電子郵件<input name="email" type="email" autocomplete="email" required></label>
-          <label>密碼<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+          <label>密碼<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
           <button class="primary-btn account-submit" type="submit">登入</button>
         </form>
         <form class="account-form" id="signup-form" hidden>
           <label>顯示名稱<input name="name" type="text" autocomplete="name" maxlength="60" required></label>
           <label>電子郵件<input name="email" type="email" autocomplete="email" required></label>
-          <label>密碼<input name="password" type="password" autocomplete="new-password" minlength="8" required><small>至少 8 個字元</small></label>
+          <label>密碼<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>至少 12 個字元，建議混合英文、數字與符號</small></label>
           <button class="primary-btn account-submit" type="submit">建立帳號</button>
         </form>
         <p class="account-form__status" id="auth-status" role="status"></p>
@@ -280,6 +285,7 @@
         <div class="account-section"><div class="account-section__title"><h3>收藏的停車資訊</h3><span id="favorite-count">0 筆</span></div><div class="account-items" id="favorite-items"><p class="account-empty">尚未收藏停車資訊。</p></div></div>
         <div class="account-section"><div class="account-section__title"><h3>常用地點</h3><span id="saved-place-count">0 筆</span></div><div class="account-items" id="saved-place-items"><p class="account-empty">尚未儲存常用地點。</p></div></div>
         <div class="account-section"><div class="account-section__title"><h3>空位提醒</h3><span id="alert-count">0 筆</span></div><div class="account-items" id="alert-items"><p class="account-empty">可從停車卡片建立空位提醒。</p></div></div>
+        <div class="account-section"><div class="account-section__title"><h3>最近搜尋</h3><button class="account-section__clear" id="clear-search-history" type="button">清除</button></div><div class="account-items" id="search-history-items"><p class="account-empty">尚無搜尋紀錄。</p></div></div>
         <form class="report-form" id="report-form">
           <div><h3>資料錯誤回報</h3><p>若費率、地址或營業狀態有誤，歡迎告訴我們。</p></div>
           <select name="category" aria-label="回報類型"><option value="fare">費率資訊</option><option value="address">地址位置</option><option value="closed">停車場已停業</option><option value="other">其他</option></select>
