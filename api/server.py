@@ -21,6 +21,15 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from database import Database
+
+try:
+    import jwt
+    from jwt import PyJWKClient
+except ImportError:
+    jwt = None
+    PyJWKClient = None
+
 
 def load_project_env() -> None:
     """Load local development values from the repository .env file.
@@ -28,24 +37,25 @@ def load_project_env() -> None:
     Existing process variables always win, so Cloud Run values injected from
     Secret Manager are never replaced by a file.
     """
-    env_path = Path(__file__).resolve().parents[1] / ".env"
-    if not env_path.is_file():
-        return
-    for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
+    root = Path(__file__).resolve().parents[1]
+    for env_path in (root / ".env", root / ".env.local", root / ".env.neon"):
+        if not env_path.is_file():
             continue
-        if line.startswith("export "):
-            line = line[7:].lstrip()
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key, value = key.strip(), value.strip()
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
-            continue
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
-        os.environ.setdefault(key, value)
+        for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key, value = key.strip(), value.strip()
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                continue
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            os.environ.setdefault(key, value)
 
 
 load_project_env()
@@ -57,6 +67,41 @@ PORT = int(os.getenv("PORT", os.getenv("PARKLY_API_PORT", "8000")))
 TDX_BASE = "https://tdx.transportdata.tw/api/basic/v1/Parking"
 TDX_TOKEN_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
 USER_AGENT = "Parkly-Taiwan-Parking/1.0 (local development)"
+
+
+class AuthError(RuntimeError):
+    pass
+
+
+class NeonAuthVerifier:
+    """Verify Neon Auth bearer JWTs before any user-data operation."""
+
+    def __init__(self):
+        self.jwks_url = os.getenv("NEON_AUTH_JWKS_URL", "").strip()
+        self.issuer = os.getenv("NEON_AUTH_BASE_URL", "").strip().rstrip("/")
+        self.client = PyJWKClient(self.jwks_url, cache_keys=True, lifespan=900) if self.jwks_url and PyJWKClient else None
+
+    @property
+    def configured(self):
+        return self.client is not None
+
+    def verify(self, token: str) -> dict:
+        if not self.configured:
+            raise AuthError("Neon Auth 尚未設定")
+        if not token:
+            raise AuthError("請先登入 Parkly")
+        try:
+            signing_key = self.client.get_signing_key_from_jwt(token)
+            options = {"verify_aud": False}
+            kwargs = {"algorithms": ["EdDSA"], "options": options}
+            if self.issuer:
+                kwargs["issuer"] = self.issuer
+            claims = jwt.decode(token, signing_key.key, **kwargs)
+        except Exception as error:
+            raise AuthError("登入狀態已失效，請重新登入") from error
+        if not claims.get("sub"):
+            raise AuthError("登入憑證缺少使用者識別碼")
+        return claims
 
 
 CITY_INFO = {
@@ -582,10 +627,120 @@ class ParklyHandler(BaseHTTPRequestHandler):
             # 前端移動地圖時會取消過期請求；連線已關閉不代表 API 失敗。
             return
 
+    def read_json(self):
+        length = min(int(self.headers.get("Content-Length", "0") or 0), 1_000_000)
+        if not length:
+            return {}
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError("JSON 格式錯誤") from error
+        if not isinstance(payload, dict):
+            raise ValueError("JSON 內容必須是物件")
+        return payload
+
+    def current_user(self):
+        authorization = self.headers.get("Authorization", "")
+        token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+        claims = self.server.auth_verifier.verify(token)
+        return self.server.database.ensure_user(
+            str(claims.get("sub")),
+            display_name=str(claims.get("name") or claims.get("email") or "我的 Parkly"),
+            email=str(claims.get("email") or ""),
+        )
+
+    def do_OPTIONS(self):
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Allow", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        routes = {"/api/favorites", "/api/saved-places", "/api/alerts", "/api/reports"}
+        if parsed.path not in routes:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到此 API"})
+            return
+        try:
+            user = self.current_user()
+            payload = self.read_json()
+            if parsed.path == "/api/favorites":
+                data = self.server.database.add_favorite(user["id"], payload.get("parking") or payload)
+            elif parsed.path == "/api/saved-places":
+                data = self.server.database.add_saved_place(user["id"], payload)
+            elif parsed.path == "/api/alerts":
+                data = self.server.database.add_alert(user["id"], payload)
+            else:
+                data = self.server.database.add_report(user["id"], payload)
+            self.send_json(HTTPStatus.CREATED, {"data": data})
+        except AuthError as error:
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": str(error)})
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except RuntimeError as error:
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)})
+        except Exception as error:
+            self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"資料寫入失敗：{error}"})
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        routes = {"/api/favorites", "/api/saved-places", "/api/alerts"}
+        if parsed.path not in routes:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到此 API"})
+            return
+        try:
+            user = self.current_user()
+            item_id = query.get("id", [""])[0]
+            if not item_id:
+                raise ValueError("缺少要刪除的 ID")
+            if parsed.path == "/api/favorites":
+                deleted = self.server.database.remove_favorite(user["id"], item_id)
+            elif parsed.path == "/api/saved-places":
+                deleted = self.server.database.remove_saved_place(user["id"], item_id)
+            else:
+                deleted = self.server.database.remove_alert(user["id"], item_id)
+            self.send_json(HTTPStatus.OK, {"deleted": deleted})
+        except AuthError as error:
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": str(error)})
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except Exception as error:
+            self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"資料刪除失敗：{error}"})
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/api/health":
-            self.send_json(HTTPStatus.OK, {"ok": True, "service": "Parkly TDX Proxy", "tdxConfigured": True})
+            database = self.server.database.health()
+            self.send_json(HTTPStatus.OK, {
+                "ok": True, "service": "Parkly API", "tdxConfigured": self.server.tdx_client is not None,
+                "database": database, "authConfigured": self.server.auth_verifier.configured,
+            })
+            return
+        user_routes = {
+            "/api/me", "/api/favorites", "/api/saved-places",
+            "/api/alerts", "/api/alerts/matches",
+        }
+        if parsed.path in user_routes:
+            try:
+                user = self.current_user()
+                if parsed.path == "/api/me":
+                    data = user
+                elif parsed.path == "/api/favorites":
+                    data = self.server.database.list_favorites(user["id"])
+                elif parsed.path == "/api/saved-places":
+                    data = self.server.database.list_saved_places(user["id"])
+                elif parsed.path == "/api/alerts":
+                    data = self.server.database.list_alerts(user["id"])
+                else:
+                    data = self.server.database.matching_alerts(user["id"])
+                self.send_json(HTTPStatus.OK, {"data": data})
+            except AuthError as error:
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": str(error)})
+            except RuntimeError as error:
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)})
+            except Exception as error:
+                self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"資料讀取失敗：{error}"})
             return
         if parsed.path != "/api/parking":
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到此 API"})
@@ -607,7 +762,31 @@ class ParklyHandler(BaseHTTPRequestHandler):
 
         try:
             city = resolve_city(lat, lon, query.get("city", [""])[0])
+            database_rows = self.server.database.nearby_parking(lat, lon, radius, parking_type) if self.server.database.available else []
+            if database_rows:
+                self.send_json(HTTPStatus.OK, {
+                    "data": database_rows,
+                    "meta": {
+                        "source": "Neon Lakebase Postgres／TDX／地方政府開放資料",
+                        "storage": "neon", "city": city, "cityName": CITY_INFO[city][0],
+                        "coverage": "全台 22 縣市", "radiusKm": radius,
+                        "count": len(database_rows), "warnings": [],
+                        "generatedAt": datetime.now(timezone.utc).isoformat(),
+                    },
+                }, "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
+                return
+            if self.server.tdx_client is None:
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "此範圍尚無資料庫快取，且本機未設定 TDX 金鑰"})
+                return
             data, warnings = load_parking(self.server.tdx_client, city, parking_type, lat, lon, radius)
+            if self.server.database.available and data:
+                run_id = self.server.database.start_sync("TDX on-demand", city)
+                try:
+                    updated = self.server.database.upsert_parking(data, city)
+                    self.server.database.finish_sync(run_id, "success", len(data), updated)
+                except Exception as sync_error:
+                    self.server.database.finish_sync(run_id, "failed", len(data), 0, str(sync_error))
+                    warnings.append(f"database: {sync_error}")
             self.send_json(HTTPStatus.OK, {
                 "data": data,
                 "meta": {
@@ -630,18 +809,19 @@ class ParklyHandler(BaseHTTPRequestHandler):
 def read_credentials():
     client_id = os.getenv("TDX_CLIENT_ID", "").strip()
     client_secret = os.getenv("TDX_CLIENT_SECRET", "").strip()
-    if not client_id or not client_secret:
-        raise SystemExit(
-            "缺少 TDX_CLIENT_ID 或 TDX_CLIENT_SECRET。"
-            "請將專案根目錄的 .env.example 複製為 .env，填入自己的 TDX 變數後重新啟動。"
-        )
-    return client_id, client_secret
+    return (client_id, client_secret) if client_id and client_secret else None
 
 
 def main():
-    client_id, client_secret = read_credentials()
+    credentials = read_credentials()
     server = ThreadingHTTPServer((HOST, PORT), ParklyHandler)
-    server.tdx_client = TDXClient(client_id, client_secret)
+    server.tdx_client = TDXClient(*credentials) if credentials else None
+    server.database = Database()
+    server.auth_verifier = NeonAuthVerifier()
+    try:
+        server.database.initialize()
+    except Exception as error:
+        print(f"Neon schema initialization skipped: {error}")
     print(f"Parkly TDX API ready: http://{HOST}:{PORT}/api/health")
     try:
         server.serve_forever()

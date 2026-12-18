@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import '../assets/scss/style.scss';
 
 window.$ = window.jQuery = $;
+await import('./auth.js');
 window.L = L;
 window.loadMaplibreLayer = async () => {
   if (!window.__parklyMaplibrePromise) {
