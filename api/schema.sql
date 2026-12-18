@@ -81,11 +81,11 @@ CREATE TABLE IF NOT EXISTS saved_places (
     label TEXT NOT NULL,
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,
-    radius_km DOUBLE PRECISION NOT NULL DEFAULT 1,
+    radius_km DOUBLE PRECISION NOT NULL DEFAULT 0.5,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS saved_places_user_idx ON saved_places (user_id, created_at DESC);
-ALTER TABLE saved_places ALTER COLUMN radius_km SET DEFAULT 1;
+ALTER TABLE saved_places ALTER COLUMN radius_km SET DEFAULT 0.5;
 
 CREATE TABLE IF NOT EXISTS search_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS search_history (
     label TEXT NOT NULL,
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,
-    radius_km DOUBLE PRECISION NOT NULL DEFAULT 1,
+    radius_km DOUBLE PRECISION NOT NULL DEFAULT 0.5,
     result_count INTEGER NOT NULL DEFAULT 0,
     searched_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

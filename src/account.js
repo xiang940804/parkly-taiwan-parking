@@ -43,7 +43,7 @@ function readCurrentView() {
   try {
     const item = JSON.parse(localStorage.getItem(CURRENT_VIEW_KEY) || 'null');
     if (!item || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) return null;
-    return { ...item, lat: Number(item.lat), lng: Number(item.lng), radius: Number(item.radius) || 1 };
+    return { ...item, lat: Number(item.lat), lng: Number(item.lng), radius: Number(item.radius) || 0.5 };
   } catch {
     return null;
   }
@@ -58,7 +58,7 @@ function showToast(message, kind = 'success') {
 }
 
 function radiusLabel(value) {
-  const km = Number(value) || 1;
+  const km = Number(value) || 0.5;
   return km < 1 ? `${Math.round(km * 1000)} 公尺` : `${km} 公里`;
 }
 
@@ -67,9 +67,9 @@ function searchUrl(item) {
     lat: item.latitude ?? item.lat,
     lng: item.longitude ?? item.lng,
     label: item.label || item.name || '已儲存位置',
-    radius: item.radius_km ?? item.radius ?? 1,
+    radius: item.radius_km ?? item.radius ?? 0.5,
   });
-  return `/index.html?${query.toString()}#search`;
+  return `/?${query.toString()}#search`;
 }
 
 function favoriteSnapshot(row) {
@@ -90,7 +90,7 @@ function renderFavorites() {
       : '<div class="account-item__main">';
     const close = hasLocation ? '</a>' : '</div>';
     return `<article class="account-item">${main}<b>${escapeHtml(item.name || '收藏的停車資訊')}</b><span>${escapeHtml(item.address || item.fare || '停車資料')}</span>${close}<button class="account-item__remove" type="button" data-remove-favorite="${escapeHtml(id)}" aria-label="取消收藏">×</button></article>`;
-  }).join('') : emptyState('尚未收藏停車資訊', '<a href="/index.html#search">前往地圖收藏</a>'));
+  }).join('') : emptyState('尚未收藏停車資訊', '<a href="/#search">前往地圖收藏</a>'));
 }
 
 function renderSavedPlaces() {
@@ -103,7 +103,7 @@ function renderAlerts() {
 
 function renderHistory() {
   const visible = data.searchHistory.slice(0, historyVisible);
-  $('#search-history-items').html(visible.length ? visible.map((item) => `<a class="account-history-item" href="${searchUrl(item)}"><span>⌖</span><div><b>${escapeHtml(item.label || '地圖目前區域')}</b><small>${escapeHtml(radiusLabel(item.radius_km ?? item.radius))} · ${escapeHtml(item.result_count ?? item.resultCount ?? 0)} 筆結果</small></div><time>${escapeHtml(formatDate(item.searched_at || item.searchedAt))}</time></a>`).join('') : emptyState('尚無搜尋紀錄', '<a href="/index.html#search">開始第一次查詢</a>'));
+  $('#search-history-items').html(visible.length ? visible.map((item) => `<a class="account-history-item" href="${searchUrl(item)}"><span>⌖</span><div><b>${escapeHtml(item.label || '地圖目前區域')}</b><small>${escapeHtml(radiusLabel(item.radius_km ?? item.radius))} · ${escapeHtml(item.result_count ?? item.resultCount ?? 0)} 筆結果</small></div><time>${escapeHtml(formatDate(item.searched_at || item.searchedAt))}</time></a>`).join('') : emptyState('尚無搜尋紀錄', '<a href="/#search">開始第一次查詢</a>'));
   $('#load-more-history').prop('hidden', historyVisible >= data.searchHistory.length);
 }
 
@@ -118,6 +118,9 @@ function renderAll() {
   $('#saved-place-count').text(data.savedPlaces.length);
   $('#alert-count').text(data.alerts.length);
   $('#history-count').text(data.searchHistory.length);
+  $('#favorite-card-count').text(`${data.favorites.length} 筆`);
+  $('#place-card-count').text(`${data.savedPlaces.length} 筆`);
+  $('#alert-card-count').text(`${data.alerts.length} 筆`);
   renderFavorites();
   renderSavedPlaces();
   renderAlerts();
@@ -193,8 +196,8 @@ async function updateAccountState({ merge = false } = {}) {
   if (session?.user) {
     localMode = false;
     if (merge) await mergeGuestData();
-    showDashboard(session.user);
     await refreshRemote({ quiet: true });
+    showDashboard(session.user);
   } else if (localMode) {
     data = readGuestData();
     showDashboard();
@@ -335,5 +338,13 @@ $(async function () {
 
   initReportSelect();
   if (!window.ParklyAuth?.configured) $('#auth-status').text('本機尚未設定登入服務，仍可使用此裝置保存資料。');
-  await updateAccountState({ merge: true });
+  try {
+    await updateAccountState({ merge: true });
+  } catch (error) {
+    console.warn('個人資料初始化失敗。', error);
+    showAuth();
+    $('#auth-status').text('暫時無法讀取登入狀態，請稍後再試。');
+  } finally {
+    $('#account-page-loader').prop('hidden', true);
+  }
 });

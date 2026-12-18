@@ -15,24 +15,28 @@
   <a class="skip-link" href="#account-main">跳到主要內容</a>
   <header class="account-page-header">
     <div class="shell account-page-nav">
-      <a class="brand" href="/index.html#home" aria-label="回到 Parkly 首頁">
+      <a class="brand" href="/#home" aria-label="回到 Parkly 首頁">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 44 44"><path d="M10 7h14.5C32 7 37 11.6 37 18.4 37 25.8 31.6 30 24.3 30H19v7H10V7Zm9 8v7h5c2.5 0 4-1.3 4-3.5S26.5 15 24 15h-5Z" fill="currentColor"/></svg></span>
         <span>Parkly</span>
       </a>
       <nav aria-label="個人空間選單">
-        <a href="/index.html#search">查詢停車</a>
+        <a href="/#search">查詢停車</a>
         <a class="is-active" href="/account.html" aria-current="page">我的 Parkly</a>
       </nav>
     </div>
   </header>
 
   <main id="account-main" class="account-page-main">
+    <section class="shell account-page-skeleton" id="account-page-loader" aria-label="正在載入個人停車資料" aria-live="polite">
+      <div class="account-skeleton-sidebar"><span></span><span></span><span></span></div>
+      <div class="account-skeleton-content"><span class="is-hero"></span><div><span></span><span></span><span></span><span></span></div><section><span></span><span></span></section></div>
+    </section>
     <section class="shell account-page-intro">
       <div><span class="kicker">個人停車空間</span><h1>我的 Parkly</h1><p>把常用地點、收藏與搜尋紀錄整理在一起，下一次出發更快找到車位。</p></div>
-      <a class="account-back-link" href="/index.html#search"><span aria-hidden="true">←</span> 回到停車地圖</a>
+      <a class="account-back-link" href="/#search"><span aria-hidden="true">←</span> 回到停車地圖</a>
     </section>
 
-    <section class="shell account-auth-page" id="account-auth" aria-labelledby="auth-title">
+    <section class="shell account-auth-page" id="account-auth" aria-labelledby="auth-title" hidden>
       <div class="account-auth-copy">
         <span class="account-auth-icon" aria-hidden="true">P</span>
         <span class="kicker">跨裝置同步</span>
@@ -97,9 +101,9 @@
         </div>
 
         <div class="account-card-grid">
-          <section class="account-data-card" id="favorites"><header><div><span class="account-card-icon">♥</span><div><h2>收藏的停車資訊</h2><p>快速回到常用停車選擇</p></div></div></header><div class="account-items" id="favorite-items"></div></section>
-          <section class="account-data-card" id="places"><header><div><span class="account-card-icon">⌖</span><div><h2>常用地點</h2><p>保留地圖中心與查詢範圍</p></div></div></header><div class="account-items" id="saved-place-items"></div></section>
-          <section class="account-data-card" id="alerts"><header><div><span class="account-card-icon">◌</span><div><h2>空位提醒</h2><p>有空位時更快掌握</p></div></div></header><div class="account-items" id="alert-items"></div></section>
+          <section class="account-data-card" id="favorites"><header><div><span class="account-card-icon">♥</span><div><h2>收藏的停車資訊</h2><p>快速回到常用停車選擇</p></div></div><span class="account-card-count" id="favorite-card-count">0 筆</span></header><div class="account-items" id="favorite-items"></div></section>
+          <section class="account-data-card" id="places"><header><div><span class="account-card-icon">⌖</span><div><h2>常用地點</h2><p>保留地圖中心與查詢範圍</p></div></div><span class="account-card-count" id="place-card-count">0 筆</span></header><div class="account-items" id="saved-place-items"></div></section>
+          <section class="account-data-card" id="alerts"><header><div><span class="account-card-icon">◌</span><div><h2>空位提醒</h2><p>有空位時更快掌握</p></div></div><span class="account-card-count" id="alert-card-count">0 筆</span></header><div class="account-items" id="alert-items"></div></section>
           <section class="account-data-card account-data-card--wide" id="history"><header><div><span class="account-card-icon">↻</span><div><h2>最近搜尋</h2><p>保留 30 天、最多 20 筆，預設顯示最新 6 筆</p></div></div><button class="account-section__clear" id="clear-search-history" type="button">清除全部</button></header><div class="account-history-grid" id="search-history-items"></div><button class="account-load-more" id="load-more-history" type="button" hidden>顯示更多</button></section>
         </div>
 
@@ -114,6 +118,16 @@
       </div>
     </section>
   </main>
+
+  <footer class="site-footer account-page-footer">
+    <div class="shell footer-grid">
+      <div><a class="brand brand--footer" href="/#home"><span class="brand-mark">P</span><span>Parkly</span></a><p>讓每一次停車，都少一點繞路。</p></div>
+      <div><strong>快速連結</strong><a href="/#home">首頁</a><a href="/#search">停車查詢</a><a href="/account.html">我的 Parkly</a></div>
+      <div><strong>資料服務</strong><a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener">TDX 運輸資料流通服務</a><span>地圖 © OpenStreetMap contributors</span></div>
+      <div class="footer-note"><span class="status-dot"></span><span>即時資料服務<br><small>整合 TDX 與地方政府開放資料</small></span></div>
+    </div>
+    <div class="shell copyright"><span>© 2026 Parkly. All rights reserved.</span><span>空位與費率以現場公告為準</span></div>
+  </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-icon">✓</span><p id="toast-message"></p></div>
 </body>

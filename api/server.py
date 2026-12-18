@@ -891,7 +891,7 @@ class ParklyHandler(BaseHTTPRequestHandler):
         try:
             lat = float(query.get("lat", [""])[0])
             lon = float(query.get("lon", [""])[0])
-            radius = max(0.3, min(2.0, float(query.get("radius", ["1"])[0])))
+            radius = max(0.3, min(2.0, float(query.get("radius", ["0.5"])[0])))
             parking_type = query.get("type", ["all"])[0]
             if parking_type not in ("all", "offstreet", "curb"):
                 raise ValueError("type 必須是 all、offstreet 或 curb")
@@ -903,8 +903,8 @@ class ParklyHandler(BaseHTTPRequestHandler):
 
         try:
             city = resolve_city(lat, lon, query.get("city", [""])[0])
-            database_rows = self.server.database.nearby_parking(lat, lon, radius, parking_type) if self.server.database.available else []
-            if database_rows:
+            if self.server.database.available:
+                database_rows = self.server.database.nearby_parking(lat, lon, radius, parking_type)
                 self.send_json(HTTPStatus.OK, {
                     "data": database_rows,
                     "meta": {
@@ -917,7 +917,7 @@ class ParklyHandler(BaseHTTPRequestHandler):
                 }, "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
                 return
             if self.server.tdx_client is None:
-                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "此範圍尚無資料庫快取，且本機未設定 TDX 金鑰"})
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "資料庫暫時無法使用，且本機未設定 TDX 金鑰"})
                 return
             data, warnings = load_parking(self.server.tdx_client, city, parking_type, lat, lon, radius)
             if self.server.database.available and data:

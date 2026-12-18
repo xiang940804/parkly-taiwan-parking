@@ -309,7 +309,7 @@
   }
 
   function selectedRadiusKm() {
-    return Math.max(0.3, Math.min(2, Number($('#radius-select').val()) || 1));
+    return Math.max(0.3, Math.min(2, Number($('#radius-select').val()) || 0.5));
   }
 
   function radiusLabel(value) {
@@ -761,7 +761,7 @@
 
   function setRadiusSelection(value) {
     const allowed = ['0.3', '0.5', '1', '2'];
-    const normalized = allowed.includes(String(Number(value))) ? String(Number(value)) : '1';
+    const normalized = allowed.includes(String(Number(value))) ? String(Number(value)) : '0.5';
     const $select = $('#radius-select').val(normalized);
     const label = $select.find('option:selected').text();
     $select.next('.custom-select__trigger').find('span:first').text(label);
@@ -1233,7 +1233,7 @@
     const sharedLat = Number(sharedLocation.get('lat'));
     const sharedLng = Number(sharedLocation.get('lng'));
     if (Number.isFinite(sharedLat) && Number.isFinite(sharedLng)) {
-      setRadiusSelection(sharedLocation.get('radius') || '1');
+      setRadiusSelection(sharedLocation.get('radius') || '0.5');
       setTimeout(() => setCenter(sharedLat, sharedLng, sharedLocation.get('label') || '已儲存位置', 16), 100);
       history.replaceState(null, '', '#search');
     }

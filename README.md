@@ -283,9 +283,10 @@ GET http://127.0.0.1:8000/api/parking?lat=22.6273&lon=120.3014&radius=1&type=all
 ## 全台快取與費用控制
 
 - `public/data/parking/` 包含 22 縣市的 TDX 停車快照，Vite 建置時會複製到 Firebase Hosting。
-- 使用者移動到不同縣市時，前端先載入 Firebase 快取並立即呈現，再於背景補充 Cloud Run 即時資料。
+- 使用者移動到不同縣市時，前端先載入 Firebase 快取，再由 Cloud Run 查詢 Neon PostGIS 的目前範圍。
 - 即時查詢以約 100 公尺網格建立瀏覽器快取 5 分鐘；Cloud Run 回應也可由 Firebase CDN 共用 5 分鐘。
-- 靜態點位不必因每次拖曳地圖重新呼叫 Cloud Run；即時剩餘車位仍可能因資料來源或快取時間而短暫延遲。
+- 地圖拖曳不直接呼叫 TDX；TDX 用於批次建立／更新全台快取，只有資料庫不可用的備援情況才由 API 使用具時效的 TDX 快取。
+- 即時剩餘車位仍可能因政府資料來源或快取時間而短暫延遲。
 - 正式專案的 Cloud Run 最大執行個體為 1、最小為 0，並設定每月 NT$30 的 Cloud Run Spend cap（約低於 US$1）。
 - 另有涵蓋整個 Parkly 專案的每月 NT$30 警示預算，會在 50%、80% 與 100% 寄送通知。
 - Spend cap 只涵蓋 Cloud Run，Google 官方亦說明執行判定並非瞬時完成；Firebase Hosting、建置儲存及其他服務不包含在此上限內。

@@ -289,7 +289,7 @@ class Database:
         lat, lon = _number(payload.get("lat")), _number(payload.get("lng"))
         if lat is None or lon is None:
             raise ValueError("常用地點缺少座標")
-        radius = min(2, max(0.3, _number(payload.get("radius")) or 1))
+        radius = min(2, max(0.3, _number(payload.get("radius")) or 0.5))
         with self.pool.connection() as connection:
             row = connection.execute(
                 "INSERT INTO saved_places (user_id,label,latitude,longitude,radius_km) VALUES (%s,%s,%s,%s,%s) RETURNING id,label,latitude,longitude,radius_km,created_at",
@@ -314,7 +314,7 @@ class Database:
         lat, lon = _number(payload.get("lat")), _number(payload.get("lng"))
         if lat is None or lon is None:
             raise ValueError("搜尋紀錄缺少座標")
-        radius = min(2, max(0.3, _number(payload.get("radius")) or 1))
+        radius = min(2, max(0.3, _number(payload.get("radius")) or 0.5))
         result_count = max(0, min(100000, _integer(payload.get("resultCount")) or 0))
         with self.pool.connection() as connection:
             with connection.transaction():
