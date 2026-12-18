@@ -75,6 +75,7 @@
   let filteredData = [];
   let map = null;
   let homeDemoMap = null;
+  const basemapStates = new WeakMap();
   let homeDemoMarkers = [];
   let userMarker = null;
   let radiusCircle = null;
@@ -275,8 +276,32 @@
     $(window).on('resize scroll', () => closeCustomSelects());
   }
 
+  function addRasterBasemap(targetMap, state) {
+    if (!targetMap || state.rasterLayer) return state.rasterLayer;
+    state.rasterLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      className: 'simplified-road-tiles',
+      maxNativeZoom: 20,
+      maxZoom: 22
+    }).addTo(targetMap);
+    return state.rasterLayer;
+  }
+
+  function removeMapLayer(targetMap, layer) {
+    if (targetMap && layer && targetMap.hasLayer(layer)) targetMap.removeLayer(layer);
+  }
+
   async function addSimplifiedBasemap(targetMap = map) {
-    if (!targetMap) return;
+    if (!targetMap) return null;
+    const existingState = basemapStates.get(targetMap);
+    if (existingState?.promise) return existingState.promise;
+
+    const state = { rasterLayer: null, vectorLayer: null, ready: false, promise: null };
+    basemapStates.set(targetMap, state);
+    // 先提供可用的彩色道路底圖；向量底圖完整載入後再無縫替換。
+    addRasterBasemap(targetMap, state);
+
+    state.promise = (async () => {
     try {
       const response = await fetch('https://tiles.openfreemap.org/styles/liberty');
       if (!response.ok) throw new Error(`底圖樣式回應 ${response.status}`);
@@ -292,20 +317,49 @@
         }
       });
       const maplibreGL = await window.loadMaplibreLayer();
-      maplibreGL({
+      if (!targetMap.getContainer()?.isConnected) return null;
+      const vectorLayer = maplibreGL({
         style,
         attribution: '<a href="https://openfreemap.org/">OpenFreeMap</a> · <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
         interactive: false
       }).addTo(targetMap);
+      state.vectorLayer = vectorLayer;
+
+      const container = vectorLayer.getContainer?.();
+      if (container) container.style.opacity = '0';
+      const vectorMap = vectorLayer.getMaplibreMap?.();
+      if (!vectorMap) throw new Error('向量底圖物件尚未建立');
+
+      await new Promise((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error('向量圖磚載入逾時')), 8000);
+        const finish = () => {
+          window.clearTimeout(timeout);
+          resolve();
+        };
+        vectorMap.once('idle', finish);
+        vectorMap.once('error', (event) => {
+          if (!vectorMap.loaded()) {
+            window.clearTimeout(timeout);
+            reject(event?.error || new Error('向量圖磚載入失敗'));
+          }
+        });
+      });
+
+      if (container) container.style.opacity = '1';
+      removeMapLayer(targetMap, state.rasterLayer);
+      state.rasterLayer = null;
+      state.ready = true;
+      return vectorLayer;
     } catch (error) {
       console.warn('向量底圖載入失敗，改用簡化備援底圖。', error);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-        className: 'simplified-road-tiles',
-        maxNativeZoom: 20,
-        maxZoom: 20
-      }).addTo(targetMap);
+      removeMapLayer(targetMap, state.vectorLayer);
+      state.vectorLayer = null;
+      addRasterBasemap(targetMap, state);
+      state.ready = true;
+      return state.rasterLayer;
     }
+    })();
+    return state.promise;
   }
 
   function selectedRadiusKm() {
@@ -360,6 +414,33 @@
       if (filteredData.length) renderMarkers(filteredData);
       if (Date.now() >= ignoreMapZoomUntil) scheduleMapAreaRefresh();
     });
+    map.on('popupopen', refreshOpenPopupLayout);
+    map.on('resize', syncPopupViewport);
+  }
+
+  function syncPopupViewport() {
+    if (!map) return;
+    const mapHeight = map.getContainer()?.clientHeight || 0;
+    if (mapHeight) document.documentElement.style.setProperty('--map-popup-max-height', `${Math.max(180, mapHeight - 48)}px`);
+  }
+
+  function refreshOpenPopupLayout() {
+    requestAnimationFrame(() => {
+      syncPopupViewport();
+      const popup = map?._popup;
+      popup?.update?.();
+      popup?._adjustPan?.();
+    });
+  }
+
+  function stabilizeSearchMap() {
+    if (!map || $('[data-page="search"]').prop('hidden')) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      map.invalidateSize({ animate: false, pan: false });
+      syncPopupViewport();
+      const state = basemapStates.get(map);
+      if (!state?.vectorLayer && !state?.rasterLayer) addSimplifiedBasemap(map);
+    }));
   }
 
   function scheduleMapAreaRefresh() {
@@ -753,9 +834,11 @@
         : '<p class="insights-note">歷史樣本仍在累積中，目前先依即時車位判斷。</p>';
       $content.html(`${range}<p class="insights-advice is-${escapeHtml(insight.level)}">${escapeHtml(insight.recommendation)}</p><small>${confidence}信心度 · 近 7 日資料</small>`);
       $button.remove();
+      refreshOpenPopupLayout();
     } catch (error) {
       $content.html(`<p class="insights-note">${escapeHtml(error.message)}</p>`);
       $button.prop('disabled', false).text('重新載入趨勢');
+      refreshOpenPopupLayout();
     }
   }
 
@@ -1206,7 +1289,7 @@
     if (name === 'search') {
       setTimeout(() => {
         ensureMap();
-        if (map) map.invalidateSize();
+        stabilizeSearchMap();
         if (!currentData.length) refreshParking({ reason: 'initial' });
       }, 80);
     }
@@ -1227,6 +1310,12 @@
     });
 
     window.addEventListener('popstate', () => showPage(location.hash.replace('#', ''), { keepScroll: true }));
+    window.addEventListener('pageshow', () => {
+      if (location.hash === '#search') stabilizeSearchMap();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && location.hash === '#search') stabilizeSearchMap();
+    });
     showPage(location.hash === '#search' ? 'search' : 'home', { keepScroll: true });
 
     const sharedLocation = new URLSearchParams(location.search);

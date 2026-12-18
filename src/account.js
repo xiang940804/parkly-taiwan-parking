@@ -260,8 +260,6 @@ function initReportSelect() {
 
 $(async function () {
   $('[data-auth-view]').on('click', function () { setAuthView($(this).data('auth-view')); });
-  $('#local-mode-button').on('click', () => { localMode = true; data = readGuestData(); showDashboard(); });
-
   $('[data-social-auth]').each(function () {
     const provider = $(this).data('social-auth');
     $(this).prop('disabled', !window.ParklyAuth?.providers?.[provider]);
@@ -337,7 +335,7 @@ $(async function () {
   });
 
   initReportSelect();
-  if (!window.ParklyAuth?.configured) $('#auth-status').text('本機尚未設定登入服務，仍可使用此裝置保存資料。');
+  if (!window.ParklyAuth?.configured) $('#auth-status').text('登入服務暫時無法使用，請稍後再試。');
   try {
     await updateAccountState({ merge: true });
   } catch (error) {
