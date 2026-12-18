@@ -50,12 +50,6 @@
           <button class="is-active" type="button" data-auth-view="signin" role="tab" aria-selected="true">登入</button>
           <button type="button" data-auth-view="signup" role="tab" aria-selected="false">建立帳號</button>
         </div>
-        <div class="social-auth" aria-label="其他登入方式">
-          <button class="social-auth__button is-google" type="button" data-social-auth="google"><span aria-hidden="true">G</span>使用 Google 繼續</button>
-          <button class="social-auth__button is-guest" type="button" data-social-auth="guest"><span aria-hidden="true">P</span>建立訪客空間</button>
-        </div>
-        <button class="local-mode-button" id="local-mode-button" type="button">先使用此裝置，不登入</button>
-        <div class="auth-divider"><span>或使用電子郵件</span></div>
         <form class="account-form" id="signin-form">
           <label>電子郵件<input name="email" type="email" autocomplete="email" required></label>
           <label>密碼<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
@@ -67,6 +61,12 @@
           <label>密碼<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>至少 12 個字元，建議混合英文、數字與符號</small></label>
           <button class="primary-btn account-submit" type="submit">建立帳號</button>
         </form>
+        <div class="auth-divider auth-divider--quick"><span>其他快速方式</span></div>
+        <div class="quick-auth" aria-label="快速登入或本機使用">
+          <button class="quick-auth__button is-google" type="button" data-social-auth="google"><span aria-hidden="true">G</span><small>Google</small></button>
+          <button class="quick-auth__button is-guest" type="button" data-social-auth="guest"><span aria-hidden="true">P</span><small>訪客</small></button>
+          <button class="quick-auth__button is-local" id="local-mode-button" type="button"><span aria-hidden="true">⌂</span><small>此裝置</small></button>
+        </div>
         <p class="account-form__status" id="auth-status" role="status"></p>
       </div>
     </section>
@@ -108,11 +108,13 @@
         </div>
 
         <section class="account-report-card" id="report">
-          <div><span class="kicker">協助改善資料</span><h2>資料錯誤回報</h2><p>若費率、地址或營業狀態有誤，請提供資訊讓我們確認。</p></div>
+          <header class="account-report-header"><span class="account-report-icon" aria-hidden="true">!</span><div><span class="kicker">協助改善資料</span><h2>資料錯誤回報</h2><p>若費率、地址或營業狀態有誤，請提供資訊讓我們確認。</p></div></header>
           <form class="report-form report-form--page" id="report-form">
-            <div class="report-category"><label id="report-category-label">回報類型</label><input type="hidden" name="category" value="fare"><button class="report-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="report-category-label report-category-value"><span id="report-category-value">費率資訊</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button><div class="report-select-menu" role="listbox" hidden><button class="is-selected" type="button" role="option" data-value="fare" aria-selected="true">費率資訊<span>✓</span></button><button type="button" role="option" data-value="address" aria-selected="false">地址位置<span>✓</span></button><button type="button" role="option" data-value="closed" aria-selected="false">停車場已停業<span>✓</span></button><button type="button" role="option" data-value="other" aria-selected="false">其他<span>✓</span></button></div></div>
-            <label>補充說明<textarea name="message" minlength="5" maxlength="1000" placeholder="請說明需要修正的內容" required></textarea></label>
-            <button type="submit">送出回報</button>
+            <div class="report-fields">
+              <div class="report-category"><label id="report-category-label">回報類型</label><input type="hidden" name="category" value="fare"><button class="report-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="report-category-label report-category-value"><span id="report-category-value">費率資訊</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button><div class="report-select-menu" role="listbox" hidden><button class="is-selected" type="button" role="option" data-value="fare" aria-selected="true">費率資訊<span>✓</span></button><button type="button" role="option" data-value="address" aria-selected="false">地址位置<span>✓</span></button><button type="button" role="option" data-value="closed" aria-selected="false">停車場已停業<span>✓</span></button><button type="button" role="option" data-value="other" aria-selected="false">其他<span>✓</span></button></div></div>
+              <label>補充說明<textarea name="message" minlength="5" maxlength="1000" placeholder="例如：費率已調整為每小時 40 元，或停車場入口位置有誤…" required></textarea></label>
+            </div>
+            <div class="report-actions"><p>送出後將由 Parkly 團隊確認，不會公開您的帳號資訊。</p><button type="submit">送出回報</button></div>
           </form>
         </section>
       </div>
