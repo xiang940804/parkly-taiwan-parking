@@ -304,7 +304,7 @@ class Database:
         return self._list(
             """SELECT id,label,latitude,longitude,radius_km,result_count,searched_at
                FROM search_history WHERE user_id=%s
-               ORDER BY searched_at DESC LIMIT 8""",
+               ORDER BY searched_at DESC LIMIT 20""",
             (user_id,),
         )
 

@@ -52,9 +52,9 @@
         <button class="status-pill" id="data-status" type="button" title="目前使用展示資料">
           <span class="status-dot"></span><span>資料服務正常</span>
         </button>
-        <button class="account-button" id="account-button" type="button" aria-haspopup="dialog" aria-controls="account-dialog">
+        <a class="account-button" id="account-button" href="/account.html">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>我的 Parkly</span>
-        </button>
+        </a>
         <button class="menu-toggle" id="menu-toggle" type="button" aria-label="開啟選單" aria-expanded="false" aria-controls="mobile-nav">
           <span></span><span></span><span></span>
         </button>
@@ -63,7 +63,7 @@
     <nav class="mobile-nav" id="mobile-nav" aria-label="行動版選單" hidden>
       <a href="#home" data-page-link="home">首頁</a>
       <a href="#search" data-page-link="search">查詢停車資訊</a>
-      <button id="mobile-account-button" type="button">我的 Parkly</button>
+      <a id="mobile-account-button" href="/account.html">我的 Parkly</a>
     </nav>
   </header>
 
@@ -242,59 +242,6 @@
     </div>
     <div class="shell copyright"><span>© 2026 Parkly. All rights reserved.</span><span>空位與費率以現場公告為準</span></div>
   </footer>
-
-  <div class="account-dialog" id="account-dialog" role="dialog" aria-modal="true" aria-labelledby="account-title" hidden>
-    <button class="account-dialog__backdrop" type="button" data-account-close aria-label="關閉我的 Parkly"></button>
-    <section class="account-panel">
-      <header class="account-panel__header">
-        <div><span class="kicker">個人停車空間</span><h2 id="account-title">我的 Parkly</h2></div>
-        <button class="account-close" type="button" data-account-close aria-label="關閉">×</button>
-      </header>
-
-      <div class="account-auth" id="account-auth">
-        <div class="account-auth__intro"><strong>收藏常用停車資訊</strong><p>登入後可以跨裝置保存收藏、常用地點與空位提醒。</p></div>
-        <div class="account-auth__switch" role="tablist" aria-label="登入或註冊">
-          <button class="is-active" type="button" data-auth-view="signin" role="tab">登入</button>
-          <button type="button" data-auth-view="signup" role="tab">建立帳號</button>
-        </div>
-        <div class="social-auth" aria-label="使用其他帳號登入">
-          <button class="social-auth__button is-google" type="button" data-social-auth="google"><span aria-hidden="true">G</span>使用 Google 繼續</button>
-          <button class="social-auth__button is-guest" type="button" data-social-auth="guest"><span aria-hidden="true">P</span>以訪客身分繼續</button>
-        </div>
-        <div class="auth-divider"><span>或使用電子郵件</span></div>
-        <form class="account-form" id="signin-form">
-          <label>電子郵件<input name="email" type="email" autocomplete="email" required></label>
-          <label>密碼<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
-          <button class="primary-btn account-submit" type="submit">登入</button>
-        </form>
-        <form class="account-form" id="signup-form" hidden>
-          <label>顯示名稱<input name="name" type="text" autocomplete="name" maxlength="60" required></label>
-          <label>電子郵件<input name="email" type="email" autocomplete="email" required></label>
-          <label>密碼<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>至少 12 個字元，建議混合英文、數字與符號</small></label>
-          <button class="primary-btn account-submit" type="submit">建立帳號</button>
-        </form>
-        <p class="account-form__status" id="auth-status" role="status"></p>
-      </div>
-
-      <div class="account-dashboard" id="account-dashboard" hidden>
-        <div class="account-profile"><div class="account-avatar">P</div><div><strong id="account-user-name">Parkly 使用者</strong><span id="account-user-email"></span></div><button id="signout-button" type="button">登出</button></div>
-        <div class="account-quick-actions">
-          <button id="save-current-place" type="button"><b>＋</b><span>儲存目前地點<small>保存地圖中心與查詢半徑</small></span></button>
-          <button id="refresh-account-data" type="button"><b>↻</b><span>更新個人資料<small>同步收藏與空位提醒</small></span></button>
-        </div>
-        <div class="account-section"><div class="account-section__title"><h3>收藏的停車資訊</h3><span id="favorite-count">0 筆</span></div><div class="account-items" id="favorite-items"><p class="account-empty">尚未收藏停車資訊。</p></div></div>
-        <div class="account-section"><div class="account-section__title"><h3>常用地點</h3><span id="saved-place-count">0 筆</span></div><div class="account-items" id="saved-place-items"><p class="account-empty">尚未儲存常用地點。</p></div></div>
-        <div class="account-section"><div class="account-section__title"><h3>空位提醒</h3><span id="alert-count">0 筆</span></div><div class="account-items" id="alert-items"><p class="account-empty">可從停車卡片建立空位提醒。</p></div></div>
-        <div class="account-section"><div class="account-section__title"><h3>最近搜尋</h3><button class="account-section__clear" id="clear-search-history" type="button">清除</button></div><div class="account-items" id="search-history-items"><p class="account-empty">尚無搜尋紀錄。</p></div></div>
-        <form class="report-form" id="report-form">
-          <div><h3>資料錯誤回報</h3><p>若費率、地址或營業狀態有誤，歡迎告訴我們。</p></div>
-          <select name="category" aria-label="回報類型"><option value="fare">費率資訊</option><option value="address">地址位置</option><option value="closed">停車場已停業</option><option value="other">其他</option></select>
-          <textarea name="message" minlength="5" maxlength="1000" placeholder="請說明需要修正的內容" required></textarea>
-          <button type="submit">送出回報</button>
-        </form>
-      </div>
-    </section>
-  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-icon">✓</span><p id="toast-message">已更新位置</p></div>
 

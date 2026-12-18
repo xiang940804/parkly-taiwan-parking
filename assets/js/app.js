@@ -91,11 +91,42 @@
   let visibleSuggestions = [];
   let accountSession = null;
   let accountData = { favorites: [], savedPlaces: [], alerts: [], searchHistory: [] };
+  const GUEST_DATA_KEY = 'parkly_guest_data_v1';
+  const CURRENT_VIEW_KEY = 'parkly_current_view_v1';
   const favoriteIds = new Set();
   const parkingResponseCache = new Map();
   const citySnapshotCache = new Map();
 
   const escapeHtml = (text) => $('<div>').text(text == null ? '' : String(text)).html();
+
+  function readGuestData() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(GUEST_DATA_KEY) || '{}');
+      return {
+        favorites: Array.isArray(stored.favorites) ? stored.favorites : [],
+        savedPlaces: Array.isArray(stored.savedPlaces) ? stored.savedPlaces : [],
+        alerts: [],
+        searchHistory: Array.isArray(stored.searchHistory) ? stored.searchHistory.slice(0, 20) : []
+      };
+    } catch {
+      return { favorites: [], savedPlaces: [], alerts: [], searchHistory: [] };
+    }
+  }
+
+  function saveGuestData() {
+    localStorage.setItem(GUEST_DATA_KEY, JSON.stringify({
+      favorites: accountData.favorites,
+      savedPlaces: accountData.savedPlaces,
+      searchHistory: accountData.searchHistory.slice(0, 20)
+    }));
+  }
+
+  function rememberCurrentView() {
+    localStorage.setItem(CURRENT_VIEW_KEY, JSON.stringify({
+      label: currentCenter.label || '地圖目前區域', lat: currentCenter.lat, lng: currentCenter.lng,
+      radius: selectedRadiusKm(), savedAt: new Date().toISOString()
+    }));
+  }
 
   function hasDetailedAddress(address) {
     const value = String(address || '').trim();
@@ -338,6 +369,7 @@
     mapFetchTimer = setTimeout(() => {
       const center = map.getCenter();
       currentCenter = { lat: center.lat, lng: center.lng, label: '地圖目前區域' };
+      rememberCurrentView();
       updateRadiusCircle();
       selectedId = null;
       refreshParking({ reason: 'map' });
@@ -346,6 +378,7 @@
 
   function setCenter(lat, lng, label, zoom = APP_CONFIG.defaultZoom) {
     currentCenter = { lat: Number(lat), lng: Number(lng), label: label || '搜尋位置' };
+    rememberCurrentView();
     recenterTarget = { ...currentCenter };
     ensureMap();
     if (map) {
@@ -675,7 +708,18 @@
   }
 
   async function recordSearchHistory(reason) {
-    if (!accountSession?.user || !['manual', 'location', 'radius', 'initial'].includes(reason)) return;
+    if (!['manual', 'location', 'radius', 'initial'].includes(reason)) return;
+    rememberCurrentView();
+    if (!accountSession?.user) {
+      const key = `${Number(currentCenter.lat).toFixed(4)}|${Number(currentCenter.lng).toFixed(4)}|${selectedRadiusKm()}`;
+      const entry = {
+        id: key, label: currentCenter.label, latitude: currentCenter.lat, longitude: currentCenter.lng,
+        radius_km: selectedRadiusKm(), result_count: filteredData.length, searched_at: new Date().toISOString()
+      };
+      accountData.searchHistory = [entry, ...accountData.searchHistory.filter((item) => String(item.id) !== key)].slice(0, 20);
+      saveGuestData();
+      return;
+    }
     try {
       const entry = await parklyApi('/api/search-history', {
         method: 'POST',
@@ -687,7 +731,7 @@
           resultCount: filteredData.length
         })
       });
-      accountData.searchHistory = [entry, ...accountData.searchHistory.filter((item) => item.id !== entry.id)].slice(0, 8);
+      accountData.searchHistory = [entry, ...accountData.searchHistory.filter((item) => item.id !== entry.id)].slice(0, 20);
       renderAccountData();
     } catch (error) {
       console.warn('搜尋紀錄暫時無法同步。', error);
@@ -792,8 +836,7 @@
       $('#account-user-email').text(user.email || '');
       await refreshAccountData({ quiet: true });
     } else {
-      accountData = { favorites: [], savedPlaces: [], alerts: [], searchHistory: [] };
-      favoriteIds.clear();
+      accountData = readGuestData();
       renderAccountData();
     }
     if (open) setAccountDialog(true);
@@ -802,8 +845,14 @@
   async function toggleFavorite(id) {
     const item = currentData.find((entry) => String(entry.id) === String(id));
     if (!accountSession?.user) {
-      await updateAccountState({ open: true });
-      showToast('請先登入後再收藏停車資訊', 'error');
+      if (!item) return;
+      const saved = favoriteIds.has(String(id));
+      accountData.favorites = saved
+        ? accountData.favorites.filter((entry) => String(entry.place_id || entry.id) !== String(id))
+        : [{ place_id: item.id, snapshot: item, created_at: new Date().toISOString() }, ...accountData.favorites];
+      saveGuestData();
+      renderAccountData();
+      showToast(saved ? '已取消本機收藏' : '已收藏在此瀏覽器，登入後可同步');
       return;
     }
     try {
@@ -822,8 +871,8 @@
   async function createAvailabilityAlert(id) {
     const item = currentData.find((entry) => String(entry.id) === String(id));
     if (!accountSession?.user) {
-      await updateAccountState({ open: true });
-      showToast('請先登入後再建立空位提醒', 'error');
+      showToast('空位提醒需要登入以便跨裝置更新', 'error');
+      setTimeout(() => { window.location.href = '/account.html?signin=1'; }, 700);
       return;
     }
     if (!item) return;
@@ -835,7 +884,6 @@
   }
 
   function initAccountUI() {
-    $('#account-button, #mobile-account-button').on('click', () => updateAccountState({ open: true }));
     $(document).on('click', '[data-account-close]', () => setAccountDialog(false));
     $(document).on('keydown', (event) => { if (event.key === 'Escape' && $('#account-dialog').hasClass('is-open')) setAccountDialog(false); });
     $('[data-auth-view]').on('click', function () { setAuthView($(this).data('auth-view')); });
@@ -1181,6 +1229,15 @@
     window.addEventListener('popstate', () => showPage(location.hash.replace('#', ''), { keepScroll: true }));
     showPage(location.hash === '#search' ? 'search' : 'home', { keepScroll: true });
 
+    const sharedLocation = new URLSearchParams(location.search);
+    const sharedLat = Number(sharedLocation.get('lat'));
+    const sharedLng = Number(sharedLocation.get('lng'));
+    if (Number.isFinite(sharedLat) && Number.isFinite(sharedLng)) {
+      setRadiusSelection(sharedLocation.get('radius') || '1');
+      setTimeout(() => setCenter(sharedLat, sharedLng, sharedLocation.get('label') || '已儲存位置', 16), 100);
+      history.replaceState(null, '', '#search');
+    }
+
     $('#menu-toggle').on('click', function () {
       const expanded = $(this).attr('aria-expanded') === 'true';
       $(this).attr('aria-expanded', String(!expanded));
@@ -1235,6 +1292,7 @@
       if (map) {
         const center = map.getCenter();
         currentCenter = { lat: center.lat, lng: center.lng, label: '地圖目前區域' };
+        rememberCurrentView();
         selectedId = null;
         updateRadiusCircle({ fit: true });
       }
