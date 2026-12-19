@@ -278,7 +278,7 @@
 
   function addRasterBasemap(targetMap, state) {
     if (!targetMap || state.rasterLayer) return state.rasterLayer;
-    state.rasterLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    state.rasterLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
       attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
       className: 'simplified-road-tiles',
       maxNativeZoom: 20,
@@ -287,78 +287,16 @@
     return state.rasterLayer;
   }
 
-  function removeMapLayer(targetMap, layer) {
-    if (targetMap && layer && targetMap.hasLayer(layer)) targetMap.removeLayer(layer);
-  }
-
   async function addSimplifiedBasemap(targetMap = map) {
     if (!targetMap) return null;
     const existingState = basemapStates.get(targetMap);
     if (existingState?.promise) return existingState.promise;
 
-    const state = { rasterLayer: null, vectorLayer: null, ready: false, promise: null };
+    const state = { rasterLayer: null, ready: false, promise: null };
     basemapStates.set(targetMap, state);
-    // 先提供可用的彩色道路底圖；向量底圖完整載入後再無縫替換。
-    addRasterBasemap(targetMap, state);
-
-    state.promise = (async () => {
-    try {
-      const response = await fetch('https://tiles.openfreemap.org/styles/liberty');
-      if (!response.ok) throw new Error(`底圖樣式回應 ${response.status}`);
-      const style = await response.json();
-      style.layers = (style.layers || []).filter((layer) => (
-        layer.type !== 'fill-extrusion'
-        && !/(house.?number|address|poi|shop|amenity)/i.test(layer.id || '')
-      ));
-      style.layers.forEach((layer) => {
-        const textField = layer.layout?.['text-field'];
-        if (layer.type === 'symbol' && textField && JSON.stringify(textField).includes('name:')) {
-          layer.layout['text-field'] = ['coalesce', ['get', 'name:nonlatin'], ''];
-        }
-      });
-      const maplibreGL = await window.loadMaplibreLayer();
-      if (!targetMap.getContainer()?.isConnected) return null;
-      const vectorLayer = maplibreGL({
-        style,
-        attribution: '<a href="https://openfreemap.org/">OpenFreeMap</a> · <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        interactive: false
-      }).addTo(targetMap);
-      state.vectorLayer = vectorLayer;
-
-      const container = vectorLayer.getContainer?.();
-      if (container) container.style.opacity = '0';
-      const vectorMap = vectorLayer.getMaplibreMap?.();
-      if (!vectorMap) throw new Error('向量底圖物件尚未建立');
-
-      await new Promise((resolve, reject) => {
-        const timeout = window.setTimeout(() => reject(new Error('向量圖磚載入逾時')), 8000);
-        const finish = () => {
-          window.clearTimeout(timeout);
-          resolve();
-        };
-        vectorMap.once('idle', finish);
-        vectorMap.once('error', (event) => {
-          if (!vectorMap.loaded()) {
-            window.clearTimeout(timeout);
-            reject(event?.error || new Error('向量圖磚載入失敗'));
-          }
-        });
-      });
-
-      if (container) container.style.opacity = '1';
-      removeMapLayer(targetMap, state.rasterLayer);
-      state.rasterLayer = null;
-      state.ready = true;
-      return vectorLayer;
-    } catch (error) {
-      console.warn('向量底圖載入失敗，改用簡化備援底圖。', error);
-      removeMapLayer(targetMap, state.vectorLayer);
-      state.vectorLayer = null;
-      addRasterBasemap(targetMap, state);
-      state.ready = true;
-      return state.rasterLayer;
-    }
-    })();
+    // 固定使用穩定的彩色道路圖磚，避免向量圖磚異常時只剩藍色背景。
+    state.promise = Promise.resolve(addRasterBasemap(targetMap, state));
+    state.ready = true;
     return state.promise;
   }
 
@@ -404,17 +342,17 @@
 
   function ensureMap() {
     if (map || typeof L === 'undefined') return;
-    const taiwanBounds = L.latLngBounds([20.4, 117], [27, 123.5]);
     map = L.map('map', {
       zoomControl: true,
-      scrollWheelZoom: true,
+      scrollWheelZoom: 'center',
       minZoom: 6,
-      maxZoom: 22,
-      maxBounds: taiwanBounds,
-      maxBoundsViscosity: 0.9
+      maxZoom: 22
     }).setView([currentCenter.lat, currentCenter.lng], APP_CONFIG.defaultZoom);
     addSimplifiedBasemap();
     updateRadiusCircle();
+    userMarker = L.marker([currentCenter.lat, currentCenter.lng], {
+      icon: L.divIcon({ className: 'user-marker', iconSize: [18, 18], iconAnchor: [9, 9] })
+    }).addTo(map).bindTooltip(escapeHtml(currentCenter.label), { direction: 'top', offset: [0, -10] });
     map.zoomControl.setPosition('bottomright');
     map.on('dragend', scheduleMapAreaRefresh);
     map.on('zoomend', () => {
