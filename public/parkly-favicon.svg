@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="parkly-bg" x1="8" y1="6" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#39d4ae"/>
+      <stop offset="1" stop-color="#20b995"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#parkly-bg)"/>
+  <path d="M18 14h18.2C46.3 14 52 20.1 52 28.5 52 37.6 45.3 43 35.6 43H29v9H18V14Zm11 10.5v8.2h6.3c3.5 0 5.6-1.5 5.6-4.2s-2.1-4-5.6-4H29Z" fill="#fff"/>
+</svg>

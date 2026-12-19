@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#0b3b45">
   <meta name="description" content="Parkly 個人停車空間，管理收藏、常用地點、空位提醒與最近搜尋。">
   <title>我的 Parkly｜個人停車空間</title>
+  <link rel="icon" href="/parkly-favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/parkly-icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -110,7 +112,7 @@
           <header class="account-report-header"><span class="account-report-icon" aria-hidden="true">!</span><div><span class="kicker">協助改善資料</span><h2>資料錯誤回報</h2><p>若費率、地址或營業狀態有誤，請提供資訊讓我們確認。</p></div></header>
           <form class="report-form report-form--page" id="report-form">
             <div class="report-fields">
-              <div class="report-category"><label id="report-category-label">回報類型</label><input type="hidden" name="category" value="fare"><button class="report-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="report-category-label report-category-value"><span id="report-category-value">費率資訊</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button><div class="report-select-menu" role="listbox" hidden><button class="is-selected" type="button" role="option" data-value="fare" aria-selected="true">費率資訊<span>✓</span></button><button type="button" role="option" data-value="address" aria-selected="false">地址位置<span>✓</span></button><button type="button" role="option" data-value="closed" aria-selected="false">停車場已停業<span>✓</span></button><button type="button" role="option" data-value="other" aria-selected="false">其他<span>✓</span></button></div></div>
+              <div class="report-category"><label id="report-category-label">回報類型</label><input type="hidden" name="category" value="fare"><button class="report-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="report-category-label report-category-value"><span id="report-category-value">費率資訊</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button><div class="report-select-menu" role="listbox" hidden><button class="is-selected" type="button" role="option" data-value="fare" aria-selected="true"><span class="report-option__label">費率資訊</span><span class="report-option__check">✓</span></button><button type="button" role="option" data-value="address" aria-selected="false"><span class="report-option__label">地址位置</span><span class="report-option__check">✓</span></button><button type="button" role="option" data-value="closed" aria-selected="false"><span class="report-option__label">停車場已停業</span><span class="report-option__check">✓</span></button><button type="button" role="option" data-value="other" aria-selected="false"><span class="report-option__label">其他</span><span class="report-option__check">✓</span></button></div></div>
               <label>補充說明<textarea name="message" minlength="5" maxlength="1000" placeholder="例如：費率已調整為每小時 40 元，或停車場入口位置有誤…" required></textarea></label>
             </div>
             <div class="report-actions"><p>送出後將由 Parkly 團隊確認，不會公開您的帳號資訊。</p><button type="submit">送出回報</button></div>

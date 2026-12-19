@@ -281,7 +281,14 @@ class Database:
         return result.rowcount > 0
 
     def list_saved_places(self, user_id: str) -> list[dict]:
-        return self._list("SELECT id, label, latitude, longitude, radius_km, created_at FROM saved_places WHERE user_id=%s ORDER BY created_at DESC", (user_id,))
+        return self._list(
+            """SELECT id, label, latitude, longitude, radius_km, created_at
+               FROM saved_places WHERE user_id=%s
+                 AND latitude BETWEEN 20.5 AND 26.5
+                 AND longitude BETWEEN 118 AND 123
+               ORDER BY created_at DESC""",
+            (user_id,),
+        )
 
     def add_saved_place(self, user_id: str, payload: dict) -> dict:
         self._require()
@@ -289,6 +296,8 @@ class Database:
         lat, lon = _number(payload.get("lat")), _number(payload.get("lng"))
         if lat is None or lon is None:
             raise ValueError("常用地點缺少座標")
+        if not (20.5 <= lat <= 26.5 and 118 <= lon <= 123):
+            raise ValueError("常用地點必須位於台灣服務範圍")
         radius = min(2, max(0.3, _number(payload.get("radius")) or 0.5))
         with self.pool.connection() as connection:
             row = connection.execute(
@@ -304,6 +313,8 @@ class Database:
         return self._list(
             """SELECT id,label,latitude,longitude,radius_km,result_count,searched_at
                FROM search_history WHERE user_id=%s
+                 AND latitude BETWEEN 20.5 AND 26.5
+                 AND longitude BETWEEN 118 AND 123
                ORDER BY searched_at DESC LIMIT 20""",
             (user_id,),
         )
@@ -314,6 +325,8 @@ class Database:
         lat, lon = _number(payload.get("lat")), _number(payload.get("lng"))
         if lat is None or lon is None:
             raise ValueError("搜尋紀錄缺少座標")
+        if not (20.5 <= lat <= 26.5 and 118 <= lon <= 123):
+            raise ValueError("搜尋位置必須位於台灣服務範圍")
         radius = min(2, max(0.3, _number(payload.get("radius")) or 0.5))
         result_count = max(0, min(100000, _integer(payload.get("resultCount")) or 0))
         with self.pool.connection() as connection:

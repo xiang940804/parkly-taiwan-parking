@@ -132,7 +132,6 @@ class NeonAuthVerifier:
 
     def __init__(self):
         self.jwks_url = os.getenv("NEON_AUTH_JWKS_URL", "").strip()
-        self.issuer = os.getenv("NEON_AUTH_BASE_URL", "").strip().rstrip("/")
         self.client = PyJWKClient(self.jwks_url, cache_keys=True, lifespan=900) if self.jwks_url and PyJWKClient else None
         self.firebase_project_id = (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "").strip()
         self.firebase_app = None
@@ -178,12 +177,25 @@ class NeonAuthVerifier:
             raise AuthError("此登入方式尚未設定")
         try:
             signing_key = self.client.get_signing_key_from_jwt(token)
-            options = {"verify_aud": False, "require": ["exp", "iat", "sub"]}
-            kwargs = {"algorithms": ["EdDSA"], "options": options}
-            if self.issuer:
-                kwargs["issuer"] = self.issuer
-            claims = jwt.decode(token, signing_key.key, **kwargs)
+            # Neon Managed Auth tokens are authenticated by the configured
+            # project JWKS.  The public auth URL is an API base URL, not a
+            # guaranteed JWT issuer value, so treating it as `iss` rejects
+            # otherwise valid sessions.  Keep the security-critical EdDSA
+            # signature, expiry and subject checks without that false match.
+            options = {
+                "verify_aud": False,
+                "verify_iss": False,
+                "require": ["exp", "iat", "sub"],
+            }
+            claims = jwt.decode(token, signing_key.key, algorithms=["EdDSA"], options=options)
         except Exception as error:
+            # Log only the exception class/message for operations diagnostics;
+            # never log the bearer token or decoded user claims.
+            print(json.dumps({
+                "event": "neon_auth_verify_failed",
+                "errorType": type(error).__name__,
+                "message": str(error)[:240],
+            }, ensure_ascii=False), flush=True)
             raise AuthError("登入狀態已失效，請重新登入") from error
         if not claims.get("sub"):
             raise AuthError("登入憑證缺少使用者識別碼")

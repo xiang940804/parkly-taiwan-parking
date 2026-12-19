@@ -42,8 +42,15 @@ function saveGuestData() {
 function readCurrentView() {
   try {
     const item = JSON.parse(localStorage.getItem(CURRENT_VIEW_KEY) || 'null');
-    if (!item || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) return null;
-    return { ...item, lat: Number(item.lat), lng: Number(item.lng), radius: Number(item.radius) || 0.5 };
+    const lat = Number(item?.lat);
+    const lng = Number(item?.lng);
+    const validTaiwanCoordinate = Number.isFinite(lat) && Number.isFinite(lng)
+      && lat >= 20.5 && lat <= 26.5 && lng >= 118 && lng <= 123;
+    if (!item || !validTaiwanCoordinate) {
+      localStorage.removeItem(CURRENT_VIEW_KEY);
+      return null;
+    }
+    return { ...item, lat, lng, radius: Number(item.radius) || 0.5 };
   } catch {
     return null;
   }
@@ -242,7 +249,7 @@ function initReportSelect() {
   $menu.on('click', 'button', function () {
     const value = $(this).data('value');
     $('input[name="category"]').val(value);
-    $('#report-category-value').text($(this).clone().children().remove().end().text());
+    $('#report-category-value').text($(this).find('.report-option__label').text());
     $menu.find('button').removeClass('is-selected').attr('aria-selected', 'false');
     $(this).addClass('is-selected').attr('aria-selected', 'true');
     close();

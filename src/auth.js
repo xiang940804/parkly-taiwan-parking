@@ -44,20 +44,27 @@ async function neonToken() {
   return result.data?.token || '';
 }
 
-async function token() {
+async function token(forceRefresh = false) {
   await firebaseReady;
-  if (firebaseAuth?.currentUser) return firebaseAuth.currentUser.getIdToken();
+  if (firebaseAuth?.currentUser) return firebaseAuth.currentUser.getIdToken(forceRefresh);
   return neonToken();
 }
 
 async function api(path, options = {}) {
-  const bearer = await token();
-  if (!bearer) throw new Error('請先登入 Parkly');
-  const headers = new Headers(options.headers || {});
-  headers.set('Accept', 'application/json');
-  headers.set('Authorization', `Bearer ${bearer}`);
-  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  const response = await fetch(path, { ...options, headers });
+  const request = async (forceRefresh = false) => {
+    const bearer = await token(forceRefresh);
+    if (!bearer) throw new Error('請先登入 Parkly');
+    const headers = new Headers(options.headers || {});
+    headers.set('Accept', 'application/json');
+    headers.set('Authorization', `Bearer ${bearer}`);
+    if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    return fetch(path, { ...options, headers });
+  };
+
+  let response = await request(false);
+  // A rejected token has not executed the protected operation yet, so it is
+  // safe to refresh the credential and retry the original request once.
+  if (response.status === 401) response = await request(true);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || `API ${response.status}`);
   return payload.data ?? payload;

@@ -99,6 +99,8 @@
   const citySnapshotCache = new Map();
 
   const escapeHtml = (text) => $('<div>').text(text == null ? '' : String(text)).html();
+  const isTaiwanCoordinate = (lat, lng) => Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+    && Number(lat) >= 20.5 && Number(lat) <= 26.5 && Number(lng) >= 118 && Number(lng) <= 123;
 
   function readGuestData() {
     try {
@@ -123,6 +125,7 @@
   }
 
   function rememberCurrentView() {
+    if (!isTaiwanCoordinate(currentCenter.lat, currentCenter.lng)) return;
     localStorage.setItem(CURRENT_VIEW_KEY, JSON.stringify({
       label: currentCenter.label || '地圖目前區域', lat: currentCenter.lat, lng: currentCenter.lng,
       radius: selectedRadiusKm(), savedAt: new Date().toISOString()
@@ -759,6 +762,7 @@
 
   async function recordSearchHistory(reason) {
     if (!['manual', 'location', 'radius', 'initial'].includes(reason)) return;
+    if (!isTaiwanCoordinate(currentCenter.lat, currentCenter.lng)) return;
     rememberCurrentView();
     if (!accountSession?.user) {
       const key = `${Number(currentCenter.lat).toFixed(4)}|${Number(currentCenter.lng).toFixed(4)}|${selectedRadiusKm()}`;
@@ -791,23 +795,34 @@
   async function loadParkingInsights(button, placeId) {
     const $button = $(button);
     const $content = $button.siblings('.insights-content');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
     $button.prop('disabled', true).text('分析中…');
+    $content.html('<div class="insights-loading"><span></span><div><b>正在整理近 7 日空位</b><small>比較平均、最高空位與目前狀態</small></div></div>');
+    refreshOpenPopupLayout();
     try {
-      const response = await fetch(`/api/parking/insights?id=${encodeURIComponent(placeId)}`, { headers: { Accept: 'application/json' } });
+      const response = await fetch(`/api/parking/insights?id=${encodeURIComponent(placeId)}`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || `API ${response.status}`);
       const insight = payload.data || payload;
       const confidence = { high: '高', medium: '中', low: '初步' }[insight.confidence] || '初步';
       const range = insight.sampleCount > 0
-        ? `<div class="insights-metrics"><span><b>${escapeHtml(insight.averageAvailable ?? '—')}</b>平均空位</span><span><b>${escapeHtml(insight.maximumAvailable ?? '—')}</b>近期待高</span><span><b>${escapeHtml(insight.sampleCount)}</b>筆樣本</span></div>`
+        ? `<div class="insights-metrics"><span><b>${escapeHtml(insight.averageAvailable ?? '—')}</b>平均空位</span><span><b>${escapeHtml(insight.maximumAvailable ?? '—')}</b>最高空位</span><span><b>${escapeHtml(insight.sampleCount)}</b>筆紀錄</span></div>`
         : '<p class="insights-note">歷史樣本仍在累積中，目前先依即時車位判斷。</p>';
-      $content.html(`${range}<p class="insights-advice is-${escapeHtml(insight.level)}">${escapeHtml(insight.recommendation)}</p><small>${confidence}信心度 · 近 7 日資料</small>`);
-      $button.remove();
+      $content.html(`<div class="insights-result"><strong>近 7 日空位趨勢</strong><p>協助判斷現在是否適合前往；不是預約，也不保證抵達時仍有空位。</p></div>${range}<p class="insights-advice is-${escapeHtml(insight.level)}">${escapeHtml(insight.recommendation)}</p><small>${confidence}信心度 · 依近 7 日已蒐集資料分析</small>`);
+      $button.prop('hidden', true);
       refreshOpenPopupLayout();
     } catch (error) {
-      $content.html(`<p class="insights-note">${escapeHtml(error.message)}</p>`);
+      const message = error.name === 'AbortError' ? '分析逾時，請稍後再試。' : error.message;
+      $content.html(`<p class="insights-note">${escapeHtml(message)}</p>`);
       $button.prop('disabled', false).text('重新載入趨勢');
       refreshOpenPopupLayout();
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -1284,7 +1299,7 @@
     const sharedLocation = new URLSearchParams(location.search);
     const sharedLat = Number(sharedLocation.get('lat'));
     const sharedLng = Number(sharedLocation.get('lng'));
-    if (Number.isFinite(sharedLat) && Number.isFinite(sharedLng)) {
+    if (sharedLocation.has('lat') && sharedLocation.has('lng') && isTaiwanCoordinate(sharedLat, sharedLng)) {
       setRadiusSelection(sharedLocation.get('radius') || '0.5');
       setTimeout(() => setCenter(sharedLat, sharedLng, sharedLocation.get('label') || '已儲存位置', 16), 100);
       history.replaceState(null, '', '#search');
