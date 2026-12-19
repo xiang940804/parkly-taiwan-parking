@@ -6,7 +6,7 @@
     // 正式上線時，請將後端 Proxy 實作成此端點。不要把 TDX Client Secret 放在瀏覽器端。
     apiEndpoint: '/api/parking',
     useLiveApi: true,
-    defaultCenter: { lat: 22.6273, lng: 120.3014, label: '高雄市中心' },
+    defaultCenter: { lat: 22.7542486, lng: 120.3290950, label: '國立高雄科技大學第一校區' },
     defaultZoom: 14
   };
 
@@ -404,7 +404,15 @@
 
   function ensureMap() {
     if (map || typeof L === 'undefined') return;
-    map = L.map('map', { zoomControl: true, scrollWheelZoom: true, minZoom: 1, maxZoom: 22 }).setView([currentCenter.lat, currentCenter.lng], APP_CONFIG.defaultZoom);
+    const taiwanBounds = L.latLngBounds([20.4, 117], [27, 123.5]);
+    map = L.map('map', {
+      zoomControl: true,
+      scrollWheelZoom: true,
+      minZoom: 6,
+      maxZoom: 22,
+      maxBounds: taiwanBounds,
+      maxBoundsViscosity: 0.9
+    }).setView([currentCenter.lat, currentCenter.lng], APP_CONFIG.defaultZoom);
     addSimplifiedBasemap();
     updateRadiusCircle();
     map.zoomControl.setPosition('bottomright');
@@ -414,7 +422,10 @@
       if (filteredData.length) renderMarkers(filteredData);
       if (Date.now() >= ignoreMapZoomUntil) scheduleMapAreaRefresh();
     });
-    map.on('popupopen', refreshOpenPopupLayout);
+    map.on('popupopen', (event) => {
+      bindMapPopupActions(event.popup);
+      refreshOpenPopupLayout();
+    });
     map.on('resize', syncPopupViewport);
   }
 
@@ -430,6 +441,26 @@
       const popup = map?._popup;
       popup?.update?.();
       popup?._adjustPan?.();
+    });
+  }
+
+  function bindMapPopupActions(popup) {
+    const $popup = $(popup?.getElement?.());
+    if (!$popup.length) return;
+    $popup.find('[data-insights-id]').off('click.parkly').on('click.parkly', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      loadParkingInsights(this, $(this).data('insights-id'));
+    });
+    $popup.find('[data-favorite-id]').off('click.parkly').on('click.parkly', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleFavorite($(this).data('favorite-id'));
+    });
+    $popup.find('[data-nav-id]').off('click.parkly').on('click.parkly', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      navigateTo($(this).data('nav-id'));
     });
   }
 
@@ -928,14 +959,8 @@
   async function toggleFavorite(id) {
     const item = currentData.find((entry) => String(entry.id) === String(id));
     if (!accountSession?.user) {
-      if (!item) return;
-      const saved = favoriteIds.has(String(id));
-      accountData.favorites = saved
-        ? accountData.favorites.filter((entry) => String(entry.place_id || entry.id) !== String(id))
-        : [{ place_id: item.id, snapshot: item, created_at: new Date().toISOString() }, ...accountData.favorites];
-      saveGuestData();
-      renderAccountData();
-      showToast(saved ? '已取消本機收藏' : '已收藏在此瀏覽器，登入後可同步');
+      showToast('請先登入後再收藏停車資訊', 'error');
+      setTimeout(() => { window.location.href = '/account.html?signin=1'; }, 450);
       return;
     }
     try {
@@ -954,8 +979,8 @@
   async function createAvailabilityAlert(id) {
     const item = currentData.find((entry) => String(entry.id) === String(id));
     if (!accountSession?.user) {
-      showToast('空位提醒需要登入以便跨裝置更新', 'error');
-      setTimeout(() => { window.location.href = '/account.html?signin=1'; }, 700);
+      showToast('請先登入後再設定空位提醒', 'error');
+      setTimeout(() => { window.location.href = '/account.html?signin=1'; }, 450);
       return;
     }
     if (!item) return;
