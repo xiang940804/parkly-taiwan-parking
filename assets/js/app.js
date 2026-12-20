@@ -492,11 +492,6 @@
   function bindMapPopupActions(popup) {
     const $popup = $(popup?.getElement?.());
     if (!$popup.length) return;
-    $popup.find('[data-insights-id]').off('click.parkly').on('click.parkly', function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      loadParkingInsights(this, $(this).data('insights-id'));
-    });
     $popup.find('[data-favorite-id]').off('click.parkly').on('click.parkly', function (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -898,10 +893,13 @@
 
   async function loadParkingInsights(button, placeId) {
     const $button = $(button);
-    const $content = $button.siblings('.insights-content');
+    const $section = $button.closest('.map-popup__insights');
+    const $content = $section.find('.insights-content');
+    if ($button.data('loading')) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 9000);
-    $button.prop('disabled', true).text('分析中…');
+    $button.data('loading', true).prop('disabled', true).attr('aria-expanded', 'true').text('分析中…');
+    $section.addClass('is-expanded');
     $content.html('<div class="insights-loading"><span></span><div><b>正在整理近 7 日空位</b><small>比較平均、最高空位與目前狀態</small></div></div>');
     refreshOpenPopupLayout();
     try {
@@ -914,19 +912,36 @@
       if (!response.ok) throw new Error(payload.error || `API ${response.status}`);
       const insight = payload.data || payload;
       const confidence = { high: '高', medium: '中', low: '初步' }[insight.confidence] || '初步';
-      const range = insight.sampleCount > 0
+      const sampleCount = Number(insight.sampleCount) || 0;
+      const range = sampleCount > 0
         ? `<div class="insights-metrics"><span><b>${escapeHtml(insight.averageAvailable ?? '—')}</b>平均空位</span><span><b>${escapeHtml(insight.maximumAvailable ?? '—')}</b>最高空位</span><span><b>${escapeHtml(insight.sampleCount)}</b>筆紀錄</span></div>`
-        : '<p class="insights-note">歷史樣本仍在累積中，目前先依即時車位判斷。</p>';
-      $content.html(`<div class="insights-result"><strong>近 7 日空位趨勢</strong><p>協助判斷現在是否適合前往；不是預約，也不保證抵達時仍有空位。</p></div>${range}<p class="insights-advice is-${escapeHtml(insight.level)}">${escapeHtml(insight.recommendation)}</p><small>${confidence}信心度 · 依近 7 日已蒐集資料分析</small>`);
-      $button.prop('hidden', true);
+        : '<div class="insights-empty"><b>尚無可分析的空位紀錄</b><p>此停車點目前沒有足夠的歷史樣本；系統會持續累積，之後才會產生趨勢。</p></div>';
+      const hourly = Array.isArray(insight.hourly) ? insight.hourly.filter((row) => Number(row.samples) > 0) : [];
+      const maximum = Math.max(1, ...hourly.map((row) => Number(row.average_available ?? row.averageAvailable) || 0));
+      const chart = sampleCount > 0 && hourly.length
+        ? `<div class="insights-chart" aria-label="各時段平均空位">${hourly.map((row) => {
+          const hour = Number(row.hour) || 0;
+          const average = Number(row.average_available ?? row.averageAvailable) || 0;
+          const height = Math.max(8, Math.round((average / maximum) * 100));
+          return `<span title="${escapeHtml(`${String(hour).padStart(2, '0')}:00，平均 ${average} 格`)}"><i style="height:${height}%"></i><small>${String(hour).padStart(2, '0')}</small></span>`;
+        }).join('')}</div>`
+        : '';
+      const heading = sampleCount > 0 ? '近 7 日空位趨勢' : '空位趨勢尚在累積';
+      $content.html(`<div class="insights-result"><strong>${heading}</strong><p>用歷史空位協助判斷較適合前往的時段，不代表預約或保證車位。</p></div>${range}${chart}<p class="insights-advice is-${escapeHtml(insight.level)}">${escapeHtml(insight.recommendation)}</p><small>${sampleCount > 0 ? `${confidence}信心度 · 依近 7 日已蒐集資料分析` : '目前僅能顯示資料來源狀態'}</small>`);
+      $button.prop('disabled', false).text('重新整理趨勢');
       refreshOpenPopupLayout();
+      window.setTimeout(() => {
+        const popupBody = $section.closest('.map-popup').get(0);
+        if (popupBody) popupBody.scrollTo({ top: $section.get(0)?.offsetTop || 0, behavior: 'smooth' });
+      }, 80);
     } catch (error) {
       const message = error.name === 'AbortError' ? '分析逾時，請稍後再試。' : error.message;
-      $content.html(`<p class="insights-note">${escapeHtml(message)}</p>`);
+      $content.html(`<div class="insights-empty is-error"><b>目前無法載入趨勢</b><p>${escapeHtml(message)}</p></div>`);
       $button.prop('disabled', false).text('重新載入趨勢');
       refreshOpenPopupLayout();
     } finally {
       clearTimeout(timeout);
+      $button.data('loading', false);
     }
   }
 
@@ -1131,7 +1146,11 @@
     $(document).on('click', '[data-remove-favorite]', async function () { await parklyApi(`/api/favorites?id=${encodeURIComponent($(this).data('remove-favorite'))}`, { method: 'DELETE' }); await refreshAccountData({ quiet: true }); });
     $(document).on('click', '[data-remove-saved-place]', async function () { await parklyApi(`/api/saved-places?id=${encodeURIComponent($(this).data('remove-saved-place'))}`, { method: 'DELETE' }); await refreshAccountData({ quiet: true }); });
     $(document).on('click', '[data-remove-alert]', async function () { await parklyApi(`/api/alerts?id=${encodeURIComponent($(this).data('remove-alert'))}`, { method: 'DELETE' }); await refreshAccountData({ quiet: true }); });
-    $(document).on('click', '[data-insights-id]', function (event) { event.stopPropagation(); loadParkingInsights(this, $(this).data('insights-id')); });
+    $(document).on('click', '[data-insights-id]', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      loadParkingInsights(this, $(this).data('insights-id'));
+    });
     $(document).on('click', '[data-open-saved-place]', function () {
       const item = accountData.savedPlaces.find((entry) => String(entry.id) === String($(this).data('open-saved-place')));
       if (!item) return; setRadiusSelection(item.radius_km); setAccountDialog(false); showPage('search'); setCenter(item.latitude, item.longitude, item.label, 15);
