@@ -1379,6 +1379,73 @@
     }
   }
 
+  function initInterfaceMotion() {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const header = document.querySelector('.site-header');
+    const revealTargets = document.querySelectorAll([
+      '.hero-copy > *', '.hero-visual', '.section-heading', '.feature-card',
+      '.steps-grid > li', '.site-footer .footer-grid > div'
+    ].join(','));
+
+    revealTargets.forEach((element, index) => {
+      element.classList.add('motion-reveal');
+      element.style.setProperty('--reveal-delay', `${Math.min(index % 5, 4) * 70}ms`);
+    });
+
+    if (reduceMotion || !('IntersectionObserver' in window)) {
+      revealTargets.forEach((element) => element.classList.add('is-visible'));
+    } else {
+      document.documentElement.classList.add('motion-ready');
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+          window.setTimeout(() => {
+            entry.target.classList.remove('motion-reveal', 'is-visible');
+            entry.target.style.removeProperty('--reveal-delay');
+          }, 1100);
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -7% 0px' });
+      revealTargets.forEach((element) => observer.observe(element));
+    }
+
+    let scrollFrame = 0;
+    const updateScrollEffects = () => {
+      scrollFrame = 0;
+      const scrollTop = window.scrollY || 0;
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      document.documentElement.style.setProperty('--page-progress', String(Math.min(1, scrollTop / max)));
+      header?.classList.toggle('is-scrolled', scrollTop > 18);
+    };
+    window.addEventListener('scroll', () => {
+      if (!scrollFrame) scrollFrame = requestAnimationFrame(updateScrollEffects);
+    }, { passive: true });
+    updateScrollEffects();
+
+    if (!reduceMotion) {
+      const heroVisual = document.querySelector('.hero-visual');
+      heroVisual?.addEventListener('pointermove', (event) => {
+        const rect = heroVisual.getBoundingClientRect();
+        const x = (event.clientX - rect.left) / rect.width - .5;
+        const y = (event.clientY - rect.top) / rect.height - .5;
+        heroVisual.style.setProperty('--parallax-x', `${x * 14}px`);
+        heroVisual.style.setProperty('--parallax-y', `${y * 14}px`);
+      });
+      heroVisual?.addEventListener('pointerleave', () => {
+        heroVisual.style.setProperty('--parallax-x', '0px');
+        heroVisual.style.setProperty('--parallax-y', '0px');
+      });
+      document.addEventListener('pointermove', (event) => {
+        const card = event.target.closest?.('.feature-card, .parking-card');
+        if (!card) return;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty('--spot-x', `${event.clientX - rect.left}px`);
+        card.style.setProperty('--spot-y', `${event.clientY - rect.top}px`);
+      }, { passive: true });
+    }
+  }
+
   function showPage(pageName, options = {}) {
     const name = pageName === 'search' ? 'search' : 'home';
     $('.page').prop('hidden', true).removeClass('is-active');
@@ -1401,6 +1468,7 @@
     enhanceSelects();
     initAccountUI();
     startHomeFeatureDemo();
+    initInterfaceMotion();
     $(document).on('click', '[data-page-link]', function (event) {
       const page = $(this).data('page-link');
       if (page) {
