@@ -281,11 +281,12 @@
 
   function addRasterBasemap(targetMap, state) {
     if (!targetMap || state.rasterLayer) return state.rasterLayer;
-    state.rasterLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    state.rasterLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
       className: 'simplified-road-tiles',
-      maxNativeZoom: 20,
-      maxZoom: 22
+      maxNativeZoom: 19,
+      maxZoom: 19,
+      crossOrigin: true
     }).addTo(targetMap);
     return state.rasterLayer;
   }
@@ -297,7 +298,7 @@
 
     const state = { rasterLayer: null, ready: false, promise: null };
     basemapStates.set(targetMap, state);
-    // 固定使用穩定的彩色道路圖磚，避免向量圖磚異常時只剩藍色背景。
+    // 使用不需 API key 的 OpenStreetMap 正式圖磚，避免第三方金鑰失效時只剩浮水印。
     state.promise = Promise.resolve(addRasterBasemap(targetMap, state));
     state.ready = true;
     return state.promise;
@@ -349,7 +350,7 @@
       zoomControl: true,
       scrollWheelZoom: 'center',
       minZoom: 6,
-      maxZoom: 22
+      maxZoom: 19
     }).setView([currentCenter.lat, currentCenter.lng], APP_CONFIG.defaultZoom);
     addSimplifiedBasemap();
     updateRadiusCircle();
