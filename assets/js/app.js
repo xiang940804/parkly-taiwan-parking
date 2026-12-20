@@ -279,13 +279,77 @@
     $(window).on('resize scroll', () => closeCustomSelects());
   }
 
+  const OPENFREEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+  let cleanBasemapStylePromise = null;
+
+  function cleanOpenFreeMapStyle(sourceStyle) {
+    const style = typeof structuredClone === 'function'
+      ? structuredClone(sourceStyle)
+      : JSON.parse(JSON.stringify(sourceStyle));
+    const chineseRoadName = ['coalesce', ['get', 'name:nonlatin'], ['get', 'name']];
+    const removableSourceLayers = new Set(['building', 'poi', 'aerodrome_label']);
+    const usefulPlaceLabels = new Set([
+      'label_town',
+      'label_state',
+      'label_city',
+      'label_city_capital',
+      'label_country_1',
+      'label_country_2',
+      'label_country_3'
+    ]);
+
+    style.name = 'Parkly clean roads';
+    style.layers = (style.layers || []).filter((layer) => {
+      const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
+      const id = String(layer.id || '').toLowerCase();
+      if (layer.type === 'fill-extrusion') return false;
+      if (removableSourceLayers.has(sourceLayer)) return false;
+      if (id.includes('one_way_arrow') || id.includes('shield')) return false;
+      if (layer.type === 'symbol' && !['transportation_name', 'place'].includes(sourceLayer)) return false;
+      if (sourceLayer === 'place' && !usefulPlaceLabels.has(id)) return false;
+      return true;
+    }).map((layer) => {
+      const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
+      if (layer.type === 'symbol' && ['transportation_name', 'place'].includes(sourceLayer)) {
+        return {
+          ...layer,
+          layout: {
+            ...(layer.layout || {}),
+            'text-field': chineseRoadName
+          }
+        };
+      }
+      return layer;
+    });
+    return style;
+  }
+
+  async function loadCleanBasemapStyle() {
+    if (!cleanBasemapStylePromise) {
+      cleanBasemapStylePromise = fetch(OPENFREEMAP_STYLE_URL, { cache: 'force-cache' })
+        .then((response) => {
+          if (!response.ok) throw new Error(`OpenFreeMap style ${response.status}`);
+          return response.json();
+        })
+        .then(cleanOpenFreeMapStyle)
+        .catch((error) => {
+          cleanBasemapStylePromise = null;
+          throw error;
+        });
+    }
+    const style = await cleanBasemapStylePromise;
+    return typeof structuredClone === 'function'
+      ? structuredClone(style)
+      : JSON.parse(JSON.stringify(style));
+  }
+
   function addRasterBasemap(targetMap, state) {
     if (!targetMap || state.rasterLayer) return state.rasterLayer;
     state.rasterLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
       className: 'simplified-road-tiles',
       maxNativeZoom: 19,
-      maxZoom: 19,
+      maxZoom: 21,
       crossOrigin: true
     }).addTo(targetMap);
     return state.rasterLayer;
@@ -296,11 +360,50 @@
     const existingState = basemapStates.get(targetMap);
     if (existingState?.promise) return existingState.promise;
 
-    const state = { rasterLayer: null, ready: false, promise: null };
+    const state = { vectorLayer: null, rasterLayer: null, ready: false, promise: null };
     basemapStates.set(targetMap, state);
-    // 使用不需 API key 的 OpenStreetMap 正式圖磚，避免第三方金鑰失效時只剩浮水印。
-    state.promise = Promise.resolve(addRasterBasemap(targetMap, state));
-    state.ready = true;
+    state.promise = Promise.all([
+      window.loadMaplibreLayer(),
+      loadCleanBasemapStyle()
+    ]).then(([maplibreGL, style]) => new Promise((resolve, reject) => {
+      let settled = false;
+      const vectorLayer = maplibreGL({
+        style,
+        interactive: false,
+        attributionControl: true,
+        pitch: 0,
+        bearing: 0,
+        maxPitch: 0
+      }).addTo(targetMap);
+      const vectorMap = vectorLayer.getMaplibreMap();
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        state.vectorLayer = vectorLayer;
+        state.ready = true;
+        const mapElement = targetMap.getContainer();
+        mapElement.dataset.basemap = 'openfreemap-clean-roads';
+        resolve(vectorLayer);
+      };
+      const fail = (event) => {
+        if (settled) return;
+        settled = true;
+        try { targetMap.removeLayer(vectorLayer); } catch (error) { /* ignore cleanup errors */ }
+        reject(event?.error || new Error('OpenFreeMap vector layer failed'));
+      };
+      vectorMap.once('load', finish);
+      vectorMap.once('error', fail);
+      window.setTimeout(() => {
+        if (vectorMap.loaded()) finish();
+        else fail(new Error('OpenFreeMap vector layer timed out'));
+      }, 12000);
+    })).catch((error) => {
+      console.warn('Clean vector basemap unavailable; using raster fallback.', error);
+      const mapElement = targetMap.getContainer();
+      mapElement.dataset.basemap = 'openstreetmap-fallback';
+      state.ready = true;
+      return addRasterBasemap(targetMap, state);
+    });
     return state.promise;
   }
 
@@ -350,7 +453,7 @@
       zoomControl: true,
       scrollWheelZoom: 'center',
       minZoom: 6,
-      maxZoom: 19
+      maxZoom: 21
     }).setView([currentCenter.lat, currentCenter.lng], APP_CONFIG.defaultZoom);
     addSimplifiedBasemap();
     updateRadiusCircle();
